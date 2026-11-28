@@ -1,0 +1,2255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BTech Degree Planner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700&family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            serif: ['Newsreader', 'Georgia', 'serif'],
+            sans: ['"IBM Plex Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"IBM Plex Mono"', 'Menlo', 'monospace'],
+          },
+          colors: {
+            ink: '#1a1d29',
+            mute: '#6b7280',
+            parchment: '#faf8f3',
+            cream: '#f3efe4',
+            oxford: '#1e3a5f',
+            walnut: '#5b3a29',
+            'border-warm': '#e8e4dc',
+          },
+        },
+      },
+    };
+  </script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+  <style>
+    html, body { background: #faf8f3; }
+    body { font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #1a1d29; }
+    .font-serif { font-family: 'Newsreader', Georgia, serif; letter-spacing: -0.01em; }
+    .font-mono { font-family: 'IBM Plex Mono', Menlo, monospace; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .drag-ghost { opacity: 0.4; }
+    .drag-over { outline: 2px dashed #1e3a5f; outline-offset: -4px; background: rgba(30,58,95,0.04); }
+    .drag-over-reject { outline: 2px dashed #991b1b; outline-offset: -4px; background: rgba(153,27,27,0.04); }
+    /* Statistics charts: validated categorical slots (light, on white cards) + chart chrome */
+    .viz { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+           --grid: #ece8df; --axis: #c9c3b6; --surface: #ffffff; }
+    /* number input chrome */
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type=number] { -moz-appearance: textfield; }
+    /* select chevron */
+    select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path fill='%231a1d29' d='M0 0l5 6 5-6z'/></svg>"); background-repeat: no-repeat; background-position: right 0.75rem center; padding-right: 2rem; -webkit-appearance: none; -moz-appearance: none; appearance: none; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+  /* eslint-disable */
+  const { useState, useEffect, useMemo, useRef, useCallback } = React;
+
+  // ============================================================
+  // CONSTANTS
+  // ============================================================
+  const STORAGE_KEY = 'btech_planner_v1';
+  const MAX_SEM = 10; // 4-yr BTech = 8, 5-yr dual degree = 10
+  const SEMESTERS = Array.from({ length: MAX_SEM }, (_, i) => i + 1);
+  const COLLAPSED_KEY = 'btech_planner_collapsed_v1'; // view preference only, not part of export
+  const SCENARIO_KEY = 'btech_planner_whatif_v1';     // Playground what-if scenario, not part of export
+
+  const GRADE_POINTS = { AA: 10, AP: 10, AB: 9, BB: 8, BC: 7, CC: 6, CD: 5, DD: 4 };
+  const GRADES = ['AA', 'AP', 'AB', 'BB', 'BC', 'CC', 'CD', 'DD', 'Ungraded'];
+
+  const TAGS = [
+    'Core course',
+    'Department elective',
+    'Institute elective',
+    'HASMED elective',
+    'Flexible elective',
+    'Minor 1',
+    'Minor 2',
+    'Honors',
+    'ALC',
+  ];
+
+  // Major CPI = everything except Minor 1, Minor 2, Honors, and ALC
+  const MAJOR_TAGS = new Set([
+    'Core course',
+    'Department elective',
+    'Institute elective',
+    'HASMED elective',
+    'Flexible elective',
+  ]);
+
+  // Playground shows everything except Core (Core hidden entirely)
+  const PLAYGROUND_TAGS = [
+    'Department elective',
+    'Institute elective',
+    'HASMED elective',
+    'Flexible elective',
+    'Minor 1',
+    'Minor 2',
+    'Honors',
+    'ALC',
+  ];
+
+  // Tags that have a min/max requirement (ALC has no requirement)
+  const PROFILE_TAGS = [
+    'Department elective',
+    'Institute elective',
+    'HASMED elective',
+    'Flexible elective',
+    'Minor 1',
+    'Minor 2',
+    'Honors',
+  ];
+
+  const TAG_TO_PROFILE_KEY = {
+    'Department elective': 'deptElective',
+    'Institute elective': 'instElective',
+    'HASMED elective': 'hasmed',
+    'Flexible elective': 'flexible',
+    'Minor 1': 'minor1',
+    'Minor 2': 'minor2',
+    'Honors': 'honors',
+  };
+
+  const PROFILE_KEY_LABELS = {
+    deptElective: 'Department Electives',
+    instElective: 'Institute Electives',
+    hasmed: 'HASMED Electives',
+    flexible: 'Flexible Electives',
+    minor1: 'Minor 1',
+    minor2: 'Minor 2',
+    honors: 'Honors',
+  };
+
+  const DEFAULT_PROFILE = {
+    deptElective: { min: 30, max: 32 },
+    instElective: { min: 12, max: 14 },
+    hasmed: { min: 12, max: 14 },
+    flexible: { min: 30, max: 32 },
+    minor1: { min: 30, max: 32 },
+    minor2: { min: 30, max: 32 },
+    honors: { min: 24, max: 24 },
+  };
+
+  // ============================================================
+  // HELPERS
+  // ============================================================
+  const newId = () => (typeof crypto !== 'undefined' && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : 'id-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+  const gradePoints = (g) => (g in GRADE_POINTS ? GRADE_POINTS[g] : null);
+
+  const formatCPI = (v) => (v === null ? '—' : v.toFixed(2));
+
+  const sumCredits = (arr) => arr.reduce((s, c) => s + Number(c.credits || 0), 0);
+
+  // Retakes: when a course code appears more than once, only the latest attempt counts.
+  // "Latest" = highest semester; ties within a semester go to the one logged last.
+  function supersededIds(courses) {
+    const latest = new Map(); // normalized code -> { c, idx }
+    courses.forEach((c, idx) => {
+      const k = normCode(c.code);
+      if (!k) return;
+      const cur = latest.get(k);
+      const sem = Number(c.sem), curSem = cur ? Number(cur.c.sem) : -Infinity;
+      if (!cur || sem > curSem || (sem === curSem && idx > cur.idx)) latest.set(k, { c, idx });
+    });
+    const keep = new Set([...latest.values()].map(v => v.c.id));
+    return new Set(courses.filter(c => normCode(c.code) && !keep.has(c.id)).map(c => c.id));
+  }
+  const latestAttempts = (courses) => {
+    const sup = supersededIds(courses);
+    return courses.filter(c => !sup.has(c.id));
+  };
+
+  function computeCPI(allCourses, predicate) {
+    const courses = latestAttempts(allCourses);
+    let weighted = 0;
+    let totalCredits = 0;
+    for (const c of courses) {
+      if (c.tag === 'ALC') continue;
+      if (!predicate(c)) continue;
+      const pts = gradePoints(c.grade);
+      if (pts === null) continue;
+      const cr = Number(c.credits || 0);
+      weighted += pts * cr;
+      totalCredits += cr;
+    }
+    if (totalCredits === 0) return { value: null, credits: 0, count: 0 };
+    const count = courses.filter(c => c.tag !== 'ALC' && predicate(c) && gradePoints(c.grade) !== null).length;
+    return { value: weighted / totalCredits, credits: totalCredits, count };
+  }
+
+  // Duplicate detection: ignore case and whitespace ("ee 350" == "EE350")
+  const normCode = (s) => (s || '').replace(/\s+/g, '').toUpperCase();
+  const findDuplicates = (courses, code, excludeId) => {
+    const n = normCode(code);
+    if (!n) return [];
+    return courses.filter(c => c.id !== excludeId && normCode(c.code) === n);
+  };
+
+  const shortTag = (tag) => ({
+    'Core course': 'Core',
+    'Department elective': 'Dept',
+    'Institute elective': 'Inst',
+    'HASMED elective': 'HASMED',
+    'Flexible elective': 'Flex',
+  }[tag] || tag);
+
+  function DuplicateWarning({ code, matches, className = '' }) {
+    if (!matches || matches.length === 0) return null;
+    const details = [...matches]
+      .sort((a, b) => a.sem - b.sem)
+      .map(m => `Sem ${m.sem} · ${m.grade} · ${shortTag(m.tag)}`)
+      .join('; ');
+    return (
+      <p className={`text-xs text-amber-800 flex items-start gap-1.5 ${className}`}>
+        <span aria-hidden="true">⚠</span>
+        <span><span className="font-mono font-medium">{normCode(code)}</span> is already logged — {details}</span>
+      </p>
+    );
+  }
+
+  const isMajor   = (c) => MAJOR_TAGS.has(c.tag);
+  const isMinor1  = (c) => c.tag === 'Minor 1';
+  const isMinor2  = (c) => c.tag === 'Minor 2';
+  const isHonors  = (c) => c.tag === 'Honors';
+
+  // ============================================================
+  // PERSISTENCE
+  // ============================================================
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      if (p && p.version === 1 && p.profile && Array.isArray(p.courses)) return p;
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+  function saveState(profile, courses) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, profile, courses }));
+    } catch (e) { /* ignore */ }
+  }
+
+  // ============================================================
+  // SHARED UI BITS
+  // ============================================================
+  const inputCls = "w-full rounded-md border border-border-warm bg-white px-3 py-2 text-sm text-ink placeholder:text-mute/60 focus:outline-none focus:ring-2 focus:ring-oxford/30 focus:border-oxford transition";
+  const labelCls = "block text-[11px] font-medium uppercase tracking-wider text-mute mb-1.5";
+  const btnBase  = "inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed";
+  const btnPrimary = `${btnBase} bg-ink text-parchment hover:bg-oxford`;
+  const btnSecondary = `${btnBase} border border-border-warm bg-white text-ink hover:bg-cream`;
+  const btnDanger = `${btnBase} bg-red-800 text-white hover:bg-red-900`;
+  const btnGhost = `${btnBase} text-ink hover:bg-cream`;
+
+  function IconBtn({ children, onClick, title }) {
+    return (
+      <button onClick={onClick} title={title}
+        className="inline-flex items-center justify-center h-8 w-8 rounded-md text-mute hover:text-ink hover:bg-cream transition">
+        {children}
+      </button>
+    );
+  }
+
+  function Modal({ open, title, message, confirmLabel, danger, onConfirm, onCancel }) {
+    if (!open) return null;
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="absolute inset-0 bg-ink/40" onClick={onCancel}></div>
+        <div className="relative bg-white rounded-lg border border-border-warm shadow-2xl max-w-md w-full p-6">
+          <h3 className="font-serif text-2xl text-ink mb-2">{title}</h3>
+          <p className="text-sm text-mute mb-6 leading-relaxed">{message}</p>
+          <div className="flex justify-end gap-2">
+            <button onClick={onCancel} className={btnSecondary}>Cancel</button>
+            <button onClick={onConfirm} className={danger ? btnDanger : btnPrimary}>{confirmLabel || 'Confirm'}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function Toast({ toast, onMouseEnter, onMouseLeave }) {
+    if (!toast) return null;
+    const tone = toast.type === 'success' ? 'bg-emerald-700' :
+                 toast.type === 'error'   ? 'bg-red-800' :
+                                            'bg-ink';
+    return (
+      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 animate-[fadeIn_.15s_ease-out]"
+        onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+        <div className={`${tone} text-parchment text-sm px-4 py-2.5 rounded-md shadow-lg max-w-md flex items-center gap-4`}>
+          <span>{toast.message}</span>
+          {toast.action && (
+            <button onClick={toast.action.onClick}
+              className="flex-shrink-0 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-parchment hover:text-white underline-offset-4 hover:underline">
+              {toast.action.label}
+              <span className="font-mono text-[10px] font-normal normal-case tracking-normal text-parchment/60">Ctrl+Z</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ============================================================
+  // HEADER
+  // ============================================================
+  function Header({ mode, onSetMode, onSettings, onExport, onImport, onClear, hasData }) {
+    const fileRef = useRef(null);
+
+    return (
+      <header className="border-b border-border-warm bg-parchment/95 backdrop-blur-sm sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-md bg-ink flex items-center justify-center">
+              <span className="font-serif text-parchment text-lg leading-none">T</span>
+            </div>
+            <div>
+              <h1 className="font-serif text-xl text-ink leading-tight">BTech Degree Planner</h1>
+              <p className="text-[11px] text-mute uppercase tracking-wider">Transcript · Strategy · Forecast</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {mode !== 'setup' && (
+              <div className="flex items-center mr-2 border border-border-warm rounded-md bg-white p-0.5">
+                <button
+                  onClick={() => onSetMode('main')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded transition ${mode === 'main' ? 'bg-ink text-parchment' : 'text-mute hover:text-ink'}`}>
+                  Transcript
+                </button>
+                <button
+                  onClick={() => onSetMode('playground')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded transition ${mode === 'playground' ? 'bg-ink text-parchment' : 'text-mute hover:text-ink'}`}>
+                  Playground
+                </button>
+                <button
+                  onClick={() => onSetMode('stats')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded transition ${mode === 'stats' ? 'bg-ink text-parchment' : 'text-mute hover:text-ink'}`}>
+                  Statistics
+                </button>
+              </div>
+            )}
+
+            {hasData && (
+              <IconBtn title="Settings" onClick={onSettings}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </IconBtn>
+            )}
+            <IconBtn title="Export JSON" onClick={onExport}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </IconBtn>
+            <IconBtn title="Import JSON" onClick={() => fileRef.current && fileRef.current.click()}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </IconBtn>
+            <input ref={fileRef} type="file" accept=".json,application/json" className="hidden"
+              onChange={(e) => {
+                const f = e.target.files && e.target.files[0];
+                if (f) onImport(f);
+                e.target.value = '';
+              }} />
+            {hasData && (
+              <IconBtn title="Clear all data" onClick={onClear}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg>
+              </IconBtn>
+            )}
+          </div>
+        </div>
+      </header>
+    );
+  }
+
+  // ============================================================
+  // PROFILE SETUP
+  // ============================================================
+  function ProfileSetup({ initial, isFirstTime, onSave, onCancel }) {
+    const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(initial || DEFAULT_PROFILE)));
+    const [errors, setErrors] = useState({});
+
+    const set = (key, field, val) => {
+      const n = val === '' ? '' : Number(val);
+      setDraft(d => ({ ...d, [key]: { ...d[key], [field]: n } }));
+    };
+
+    const validate = () => {
+      const e = {};
+      for (const key of Object.keys(draft)) {
+        const { min, max } = draft[key];
+        if (min === '' || min === undefined || Number.isNaN(Number(min)) || Number(min) < 0) e[key + '_min'] = 'Required, ≥ 0';
+        if (max === '' || max === undefined || Number.isNaN(Number(max)) || Number(max) < 0) e[key + '_max'] = 'Required, ≥ 0';
+        if (!e[key + '_min'] && !e[key + '_max'] && Number(max) < Number(min)) e[key + '_max'] = 'Max must be ≥ min';
+      }
+      setErrors(e);
+      return Object.keys(e).length === 0;
+    };
+
+    const submit = () => {
+      if (!validate()) return;
+      // Coerce to numbers
+      const clean = {};
+      for (const k of Object.keys(draft)) {
+        clean[k] = { min: Number(draft[k].min), max: Number(draft[k].max) };
+      }
+      onSave(clean);
+    };
+
+    return (
+      <div className="max-w-3xl mx-auto px-6 py-12">
+        <div className="mb-10">
+          <p className="text-[11px] uppercase tracking-[0.2em] text-mute mb-3">
+            {isFirstTime ? 'Step 1 of 1 · Onboarding' : 'Edit Requirements'}
+          </p>
+          <h2 className="font-serif text-4xl text-ink mb-3">
+            {isFirstTime ? 'Define your degree' : 'Update your degree rules'}
+          </h2>
+          <p className="text-mute leading-relaxed max-w-xl">
+            Set the credit requirements that the planner will enforce throughout. Use the <span className="font-medium text-ink">min</span> field for the minimum credits needed to satisfy the bucket and <span className="font-medium text-ink">max</span> for the ceiling — Playground mode will refuse drops that exceed it.
+          </p>
+        </div>
+
+        <div className="bg-white rounded-lg border border-border-warm overflow-hidden">
+          <div className="grid grid-cols-[1fr_120px_120px] gap-4 px-6 py-3 border-b border-border-warm bg-cream/40 text-[11px] uppercase tracking-wider text-mute font-medium">
+            <div>Category</div>
+            <div>Min credits</div>
+            <div>Max credits</div>
+          </div>
+
+          {PROFILE_TAGS.map(tag => {
+            const key = TAG_TO_PROFILE_KEY[tag];
+            return (
+              <div key={key} className="grid grid-cols-[1fr_120px_120px] gap-4 px-6 py-4 border-b border-border-warm last:border-b-0 items-center">
+                <div>
+                  <div className="text-ink font-medium">{PROFILE_KEY_LABELS[key]}</div>
+                  <div className="text-xs text-mute mt-0.5">
+                    {key === 'minor1' || key === 'minor2' ? 'Counts toward its own CPI only' :
+                     key === 'honors' ? 'Counts toward Honors CPI only' :
+                     'Counts toward Major CPI'}
+                  </div>
+                </div>
+                <div>
+                  <input type="number" min="0" value={draft[key].min}
+                    onChange={(e) => set(key, 'min', e.target.value)}
+                    className={`${inputCls} tabular ${errors[key + '_min'] ? 'border-red-700 focus:ring-red-300 focus:border-red-700' : ''}`} />
+                  {errors[key + '_min'] && <p className="text-[10px] text-red-700 mt-1">{errors[key + '_min']}</p>}
+                </div>
+                <div>
+                  <input type="number" min="0" value={draft[key].max}
+                    onChange={(e) => set(key, 'max', e.target.value)}
+                    className={`${inputCls} tabular ${errors[key + '_max'] ? 'border-red-700 focus:ring-red-300 focus:border-red-700' : ''}`} />
+                  {errors[key + '_max'] && <p className="text-[10px] text-red-700 mt-1">{errors[key + '_max']}</p>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-8 flex justify-end gap-3">
+          {!isFirstTime && <button onClick={onCancel} className={btnSecondary}>Cancel</button>}
+          <button onClick={submit} className={btnPrimary}>
+            {isFirstTime ? 'Begin planning' : 'Save changes'}
+          </button>
+        </div>
+
+        <p className="text-xs text-mute mt-6 leading-relaxed">
+          <span className="font-medium text-ink">Note:</span> Core courses and ALC are not configured here. Core is part of Major CPI automatically; ALC is excluded from all CPIs and has no credit cap.
+        </p>
+      </div>
+    );
+  }
+
+  // ============================================================
+  // CPI DASHBOARD (Main mode)
+  // ============================================================
+  function CPIDashboard({ courses, label }) {
+    const major  = useMemo(() => computeCPI(courses, isMajor),  [courses]);
+    const minor1 = useMemo(() => computeCPI(courses, isMinor1), [courses]);
+    const minor2 = useMemo(() => computeCPI(courses, isMinor2), [courses]);
+    const honors = useMemo(() => computeCPI(courses, isHonors), [courses]);
+
+    const Card = ({ label, data, accent }) => (
+      <div className="bg-white border border-border-warm rounded-lg p-5">
+        <div className="flex items-center justify-between mb-3">
+          <p className="text-[10px] uppercase tracking-[0.18em] text-mute font-medium">{label}</p>
+          <span className={`w-1.5 h-1.5 rounded-full ${accent}`}></span>
+        </div>
+        <p className="font-serif text-4xl text-ink tabular leading-none mb-3">{formatCPI(data.value)}</p>
+        <p className="text-[11px] text-mute tabular">
+          {data.credits > 0 ? `${data.credits} cr · ${data.count} ${data.count === 1 ? 'course' : 'courses'}` : 'No graded courses yet'}
+        </p>
+      </div>
+    );
+
+    return (
+      <div>
+        {label && <p className="text-[11px] uppercase tracking-[0.2em] text-mute mb-3">{label}</p>}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <Card label="Major CPI"   data={major}  accent="bg-ink" />
+          <Card label="Minor 1 CPI" data={minor1} accent="bg-oxford" />
+          <Card label="Minor 2 CPI" data={minor2} accent="bg-walnut" />
+          <Card label="Honors CPI"  data={honors} accent="bg-amber-700" />
+        </div>
+      </div>
+    );
+  }
+
+  // ============================================================
+  // COURSE ENTRY FORM
+  // ============================================================
+  const blankCourse = { code: '', name: '', credits: 6, grade: 'AA', sem: 1, tag: 'Core course' };
+
+  function CourseEntryForm({ onAdd, defaultSem, courses }) {
+    const [open, setOpen] = useState(false);
+    const [draft, setDraft] = useState({ ...blankCourse, sem: defaultSem || 1 });
+    const [err, setErr] = useState('');
+    const dupes = findDuplicates(courses || [], draft.code);
+
+    const set = (k, v) => setDraft(d => ({ ...d, [k]: v }));
+
+    const submit = (e) => {
+      e.preventDefault();
+      const code = (draft.code || '').trim().toUpperCase();
+      const credits = Number(draft.credits);
+      const sem = Number(draft.sem);
+      if (!code) { setErr('Course code is required.'); return; }
+      if (!(credits > 0)) { setErr('Credits must be greater than 0.'); return; }
+      if (!(sem >= 1 && sem <= MAX_SEM)) { setErr(`Semester must be 1 – ${MAX_SEM}.`); return; }
+      setErr('');
+      onAdd({
+        code,
+        name: (draft.name || '').trim(),
+        credits,
+        grade: draft.grade,
+        sem,
+        tag: draft.tag,
+      });
+      setDraft(d => ({ ...blankCourse, sem: d.sem, tag: d.tag }));
+    };
+
+    if (!open) {
+      return (
+        <button onClick={() => setOpen(true)}
+          className="w-full bg-white border border-dashed border-border-warm hover:border-oxford text-mute hover:text-ink rounded-lg py-4 text-sm transition flex items-center justify-center gap-2">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Log a course
+        </button>
+      );
+    }
+
+    return (
+      <form onSubmit={submit} className="bg-white border border-border-warm rounded-lg p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="font-serif text-lg text-ink">New course</h3>
+          <button type="button" onClick={() => setOpen(false)} className="text-xs text-mute hover:text-ink">Close</button>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-12 gap-3">
+          <div className="md:col-span-2">
+            <label className={labelCls}>Code</label>
+            <input className={`${inputCls} font-mono uppercase`} value={draft.code} onChange={e => set('code', e.target.value)} placeholder="EE350" autoFocus />
+          </div>
+          <div className="md:col-span-4">
+            <label className={labelCls}>Name (optional)</label>
+            <input className={inputCls} value={draft.name} onChange={e => set('name', e.target.value)} placeholder="Digital Systems" />
+          </div>
+          <div className="md:col-span-1">
+            <label className={labelCls}>Cr</label>
+            <input type="number" min="0" step="0.5" className={`${inputCls} tabular`} value={draft.credits} onChange={e => set('credits', e.target.value)} />
+          </div>
+          <div className="md:col-span-1">
+            <label className={labelCls}>Sem</label>
+            <select className={inputCls} value={draft.sem} onChange={e => set('sem', e.target.value)}>
+              {SEMESTERS.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <label className={labelCls}>Grade</label>
+            <select className={inputCls} value={draft.grade} onChange={e => set('grade', e.target.value)}>
+              {GRADES.map(g => <option key={g} value={g}>{g}</option>)}
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <label className={labelCls}>Tag</label>
+            <select className={inputCls} value={draft.tag} onChange={e => set('tag', e.target.value)}>
+              {TAGS.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+        </div>
+        <DuplicateWarning code={draft.code} matches={dupes} className="mt-3" />
+        {err && <p className="text-xs text-red-700 mt-3">{err}</p>}
+        <div className="mt-5 flex justify-end">
+          <button type="submit" className={btnPrimary}>{dupes.length > 0 ? 'Add anyway' : 'Add course'}</button>
+        </div>
+      </form>
+    );
+  }
+
+  // ============================================================
+  // COURSE ROW (display + inline edit)
+  // ============================================================
+  // Click-to-change cell: shows `children` as-is, with an invisible native <select>
+  // laid over it so mouse + keyboard (Tab, arrows, Space, Esc) work natively.
+  function QuickSelect({ value, options, onChange, title, children }) {
+    return (
+      <label title={title}
+        className="group/qs relative inline-flex items-center gap-1 -mx-1 px-1 py-0.5 rounded border border-transparent cursor-pointer hover:border-border-warm hover:bg-white focus-within:border-oxford focus-within:ring-2 focus-within:ring-oxford/20 transition">
+        {children}
+        <svg width="8" height="5" viewBox="0 0 10 6" aria-hidden="true"
+          className="text-mute opacity-0 group-hover/qs:opacity-100 group-focus-within/qs:opacity-100 transition">
+          <path fill="currentColor" d="M0 0l5 6 5-6z"/>
+        </svg>
+        <select value={value} aria-label={title}
+          onChange={(e) => onChange(e.target.value)}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+          {options.map(o => <option key={o} value={o}>{o}</option>)}
+        </select>
+      </label>
+    );
+  }
+
+  function CourseRow({ course, allCourses, isSuperseded, onUpdate, onDelete }) {
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState(course);
+    const isRepeat = findDuplicates(allCourses || [], course.code, course.id).length > 0;
+    const editDupes = editing ? findDuplicates(allCourses || [], draft.code, course.id) : [];
+
+    useEffect(() => { setDraft(course); }, [course]);
+
+    const tagBadge = (tag) => {
+      const base = "inline-block px-2 py-0.5 rounded text-[10px] font-medium uppercase tracking-wider";
+      switch (tag) {
+        case 'Core course':         return `${base} bg-ink/10 text-ink`;
+        case 'Department elective': return `${base} bg-oxford/10 text-oxford`;
+        case 'Institute elective':  return `${base} bg-emerald-700/10 text-emerald-800`;
+        case 'HASMED elective':     return `${base} bg-walnut/10 text-walnut`;
+        case 'Flexible elective':   return `${base} bg-amber-700/10 text-amber-800`;
+        case 'Minor 1':             return `${base} bg-blue-700/10 text-blue-800`;
+        case 'Minor 2':             return `${base} bg-fuchsia-700/10 text-fuchsia-800`;
+        case 'Honors':              return `${base} bg-yellow-700/10 text-yellow-800`;
+        case 'ALC':                 return `${base} bg-mute/10 text-mute`;
+        default:                    return `${base} bg-mute/10 text-mute`;
+      }
+    };
+
+    if (editing) {
+      const save = () => {
+        const code = (draft.code || '').trim().toUpperCase();
+        if (!code || !(Number(draft.credits) > 0) || !(Number(draft.sem) >= 1 && Number(draft.sem) <= MAX_SEM)) return;
+        onUpdate(course.id, {
+          code,
+          name: (draft.name || '').trim(),
+          credits: Number(draft.credits),
+          sem: Number(draft.sem),
+          grade: draft.grade,
+          tag: draft.tag,
+        });
+        setEditing(false);
+      };
+      const cancel = () => { setDraft(course); setEditing(false); };
+      const onKeyDown = (e) => {
+        // Let focused buttons handle their own Enter (e.g. Enter on Cancel should cancel, not save)
+        if (e.target.tagName === 'BUTTON') return;
+        if (e.key === 'Enter') { e.preventDefault(); save(); }
+        else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+      };
+      return (
+        <div onKeyDown={onKeyDown} className="grid grid-cols-2 md:grid-cols-12 gap-2 px-4 py-3 bg-cream/40 border-y border-border-warm items-center">
+          <input autoFocus className={`${inputCls} font-mono uppercase md:col-span-2`} value={draft.code} onChange={e => setDraft({...draft, code: e.target.value})} />
+          <input className={`${inputCls} md:col-span-3`} value={draft.name} onChange={e => setDraft({...draft, name: e.target.value})} placeholder="Name" />
+          <input type="number" min="0" step="0.5" className={`${inputCls} tabular md:col-span-1`} value={draft.credits} onChange={e => setDraft({...draft, credits: e.target.value})} />
+          <select className={`${inputCls} md:col-span-1`} value={draft.sem} onChange={e => setDraft({...draft, sem: e.target.value})}>
+            {SEMESTERS.map(n => <option key={n} value={n}>S{n}</option>)}
+          </select>
+          <select className={`${inputCls} md:col-span-1`} value={draft.grade} onChange={e => setDraft({...draft, grade: e.target.value})}>
+            {GRADES.map(g => <option key={g} value={g}>{g}</option>)}
+          </select>
+          <select className={`${inputCls} md:col-span-2`} value={draft.tag} onChange={e => setDraft({...draft, tag: e.target.value})}>
+            {TAGS.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <div className="md:col-span-2 flex flex-col items-end gap-1">
+            <div className="flex gap-1">
+              <button onClick={save} className="px-3 py-1.5 rounded text-xs font-medium bg-ink text-parchment hover:bg-oxford">Save</button>
+              <button onClick={cancel} className="px-3 py-1.5 rounded text-xs font-medium text-mute hover:text-ink">Cancel</button>
+            </div>
+            <span className="text-[10px] text-mute font-mono">↵ save · Esc cancel</span>
+          </div>
+          {editDupes.length > 0 && (
+            <DuplicateWarning code={draft.code} matches={editDupes} className="col-span-2 md:col-span-12" />
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className={`grid grid-cols-12 gap-2 px-4 py-3 items-center group hover:bg-cream/40 transition ${isSuperseded ? 'opacity-60' : ''}`}>
+        <div className="col-span-2 font-mono text-sm text-ink flex items-center gap-1.5 min-w-0">
+          <span className={`truncate ${isSuperseded ? 'line-through decoration-mute/60' : ''}`}>{course.code}</span>
+          {isSuperseded ? (
+            <span title="Retaken later — this attempt no longer counts toward CPI or credits"
+              className="flex-shrink-0 font-sans px-1.5 py-0.5 rounded text-[9px] font-medium uppercase tracking-wider bg-mute/10 text-mute">
+              Superseded
+            </span>
+          ) : isRepeat && (
+            <span title="Latest attempt of a repeated course — this is the one that counts"
+              className="flex-shrink-0 font-sans px-1.5 py-0.5 rounded text-[9px] font-medium uppercase tracking-wider bg-amber-700/10 text-amber-800">
+              Repeat
+            </span>
+          )}
+        </div>
+        <div className="col-span-4 text-sm text-ink truncate">{course.name || <span className="text-mute italic">Untitled</span>}</div>
+        <div className="col-span-1 text-sm tabular text-ink">{course.credits}</div>
+        <div className="col-span-1 text-sm tabular">
+          <QuickSelect title="Change grade" value={course.grade} options={GRADES}
+            onChange={(g) => onUpdate(course.id, { grade: g })}>
+            <span className={`font-mono ${course.grade === 'Ungraded' ? 'text-mute' : 'text-ink font-medium'}`}>{course.grade === 'Ungraded' ? '—' : course.grade}</span>
+          </QuickSelect>
+        </div>
+        <div className="col-span-2">
+          <QuickSelect title="Change tag" value={course.tag} options={TAGS}
+            onChange={(t) => onUpdate(course.id, { tag: t })}>
+            <span className={tagBadge(course.tag)}>{shortTag(course.tag)}</span>
+          </QuickSelect>
+        </div>
+        <div className="col-span-2 flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition">
+          <button onClick={() => setEditing(true)} className="text-xs text-mute hover:text-ink px-2 py-1 rounded hover:bg-white">Edit</button>
+          <button onClick={() => onDelete(course.id)} className="text-xs text-mute hover:text-red-700 px-2 py-1 rounded hover:bg-white">Delete</button>
+        </div>
+      </div>
+    );
+  }
+
+  // ============================================================
+  // SEMESTER BLOCK
+  // ============================================================
+  // GPA over a list of courses, everything except ALC (used for SPI and CPI-thru-sem)
+  function gpaExcludingAlc(list) {
+    let w = 0, t = 0;
+    for (const c of list) {
+      if (c.tag === 'ALC') continue;
+      const p = gradePoints(c.grade);
+      if (p === null) continue;
+      w += p * Number(c.credits);
+      t += Number(c.credits);
+    }
+    return t === 0 ? null : w / t;
+  }
+
+  function SemesterBlock({ sem, courses, cumulativeCourses, superseded, open, onToggle, onUpdate, onDelete }) {
+    // No hooks in this component, so the early return below is safe.
+    const semCourses = courses.filter(c => c.sem === sem);
+    if (semCourses.length === 0) return null;
+
+    // SPI keeps each semester's own attempts (history); only same-semester duplicates collapse.
+    // CPI thru S_n uses only the latest attempt as of semester n.
+    const spi = gpaExcludingAlc(latestAttempts(semCourses));
+    const cpiUpToSem = gpaExcludingAlc(latestAttempts(cumulativeCourses));
+    const totalCr = sumCredits(semCourses);
+
+    return (
+      <div className="bg-white border border-border-warm rounded-lg overflow-hidden">
+        <button type="button" onClick={onToggle} aria-expanded={open}
+          title={open ? 'Collapse semester' : 'Expand semester'}
+          className={`w-full text-left flex items-center justify-between px-5 py-3.5 bg-cream/30 hover:bg-cream/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-oxford/30 transition ${open ? 'border-b border-border-warm' : ''}`}>
+          <div className="flex items-baseline gap-3">
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"
+              className={`text-mute self-center transition-transform ${open ? 'rotate-90' : ''}`}>
+              <path fill="currentColor" d="M3 1l5 4-5 4z"/>
+            </svg>
+            <h3 className="font-serif text-xl text-ink">Semester {sem}</h3>
+            <span className="text-xs text-mute tabular">{totalCr} cr · {semCourses.length} {semCourses.length === 1 ? 'course' : 'courses'}</span>
+          </div>
+          <div className="flex items-center gap-5 text-sm">
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-mute">SPI</div>
+              <div className="font-serif text-lg text-ink tabular leading-none">{formatCPI(spi)}</div>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-mute">CPI thru S{sem}</div>
+              <div className="font-serif text-lg text-ink tabular leading-none">{formatCPI(cpiUpToSem)}</div>
+            </div>
+          </div>
+        </button>
+        {open && (
+          <>
+            <div className="grid grid-cols-12 gap-2 px-4 py-2 border-b border-border-warm bg-white text-[10px] uppercase tracking-wider text-mute font-medium">
+              <div className="col-span-2">Code</div>
+              <div className="col-span-4">Name</div>
+              <div className="col-span-1">Cr</div>
+              <div className="col-span-1">Grade</div>
+              <div className="col-span-2">Tag</div>
+              <div className="col-span-2"></div>
+            </div>
+            <div className="divide-y divide-border-warm">
+              {semCourses.map(c => (
+                <CourseRow key={c.id} course={c} allCourses={courses} isSuperseded={superseded.has(c.id)} onUpdate={onUpdate} onDelete={onDelete} />
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================
+  // MAIN VIEW (Transcript)
+  // ============================================================
+  function MainView({ courses, profile, onAddCourse, onUpdateCourse, onDeleteCourse, onEnterPlayground }) {
+    const usedSemesters = [...new Set(courses.map(c => c.sem))].sort((a, b) => a - b);
+    const lastSem = usedSemesters[usedSemesters.length - 1] || 1;
+
+    // Collapsed semesters — a view preference, stored separately from degree data (not exported)
+    const [collapsed, setCollapsed] = useState(() => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]');
+        return Array.isArray(arr) ? arr.map(Number) : [];
+      } catch (e) { return []; }
+    });
+    useEffect(() => {
+      try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed)); } catch (e) { /* ignore */ }
+    }, [collapsed]);
+
+    const toggleSem = (s) => setCollapsed(prev => prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s]);
+    const expandSem = (s) => setCollapsed(prev => prev.filter(x => x !== Number(s)));
+    const collapseAll = () => setCollapsed(usedSemesters);
+    const expandAll = () => setCollapsed([]);
+
+    // Auto-expand a folded semester when a course lands in it
+    const handleAdd = (c) => { onAddCourse(c); expandSem(c.sem); };
+    const handleUpdate = (id, patch) => { onUpdateCourse(id, patch); if (patch.sem !== undefined) expandSem(patch.sem); };
+
+    const superseded = useMemo(() => supersededIds(courses), [courses]);
+    const counted = courses.filter(c => !superseded.has(c.id));
+
+    // Quick credit summary per profile category (retaken attempts count once)
+    const bucketProgress = PROFILE_TAGS.map(tag => {
+      const key = TAG_TO_PROFILE_KEY[tag];
+      const earned = sumCredits(counted.filter(c => c.tag === tag));
+      const { min, max } = profile[key];
+      return { tag, key, label: PROFILE_KEY_LABELS[key], earned, min, max };
+    });
+
+    return (
+      <div className="max-w-7xl mx-auto px-6 py-8 space-y-8">
+        <div className="sticky top-[73px] z-20 -mx-6 px-6 pt-4 pb-4 -mt-4 bg-parchment/95 backdrop-blur-sm border-b border-border-warm">
+          <CPIDashboard courses={courses} label="Current Standing" />
+        </div>
+
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.2em] text-mute mb-1">Strategy</p>
+            <h2 className="font-serif text-xl text-ink">Try a what-if — retag, plan courses, predict your CPI</h2>
+          </div>
+          <button onClick={onEnterPlayground} className={btnPrimary}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            Open Playground
+          </button>
+        </div>
+
+        {/* Bucket progress strip */}
+        <div className="bg-white border border-border-warm rounded-lg p-5">
+          <p className="text-[11px] uppercase tracking-[0.2em] text-mute mb-4">Requirement progress</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {bucketProgress.map(b => {
+              const pct = b.max > 0 ? Math.min(100, (b.earned / b.max) * 100) : 0;
+              const status = b.earned > b.max ? 'over' : b.earned >= b.min ? 'met' : 'under';
+              const barColor = status === 'over' ? 'bg-red-700' : status === 'met' ? 'bg-emerald-700' : 'bg-oxford';
+              return (
+                <div key={b.key}>
+                  <div className="flex items-baseline justify-between mb-1.5">
+                    <span className="text-xs text-ink font-medium">{b.label}</span>
+                    <span className="text-xs text-mute tabular">{b.earned} / {b.min}–{b.max}</span>
+                  </div>
+                  <div className="h-1.5 bg-cream rounded-full overflow-hidden">
+                    <div className={`h-full ${barColor} transition-all`} style={{ width: pct + '%' }}></div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.2em] text-mute mb-3">Log courses</p>
+          <CourseEntryForm onAdd={handleAdd} defaultSem={lastSem} courses={courses} />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-mute">Transcript</p>
+            {usedSemesters.length > 0 && (
+              <div className="flex items-center gap-1 text-xs">
+                <button onClick={collapseAll} className="px-2 py-1 rounded text-mute hover:text-ink hover:bg-cream transition">Collapse all</button>
+                <span className="text-border-warm">|</span>
+                <button onClick={expandAll} className="px-2 py-1 rounded text-mute hover:text-ink hover:bg-cream transition">Expand all</button>
+              </div>
+            )}
+          </div>
+          {usedSemesters.length === 0 ? (
+            <div className="bg-white border border-dashed border-border-warm rounded-lg py-16 text-center">
+              <p className="text-mute text-sm">No courses logged yet. Add your first course above to begin building your transcript.</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {usedSemesters.map(s => (
+                <SemesterBlock
+                  key={s}
+                  sem={s}
+                  courses={courses}
+                  cumulativeCourses={courses.filter(c => c.sem <= s)}
+                  superseded={superseded}
+                  open={!collapsed.includes(s)}
+                  onToggle={() => toggleSem(s)}
+                  onUpdate={handleUpdate}
+                  onDelete={onDeleteCourse}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ============================================================
+  // PLAYGROUND (what-if): scenario = staged retags + expected grades + planned courses.
+  // Never touches the transcript, except "Apply retags".
+  // ============================================================
+  const EMPTY_SCENARIO = { retags: {}, expected: {}, planned: [] };
+
+  function loadScenario() {
+    try {
+      const s = JSON.parse(localStorage.getItem(SCENARIO_KEY) || 'null');
+      if (s && typeof s === 'object') {
+        return {
+          retags: s.retags && typeof s.retags === 'object' ? s.retags : {},
+          expected: s.expected && typeof s.expected === 'object' ? s.expected : {},
+          planned: Array.isArray(s.planned) ? s.planned : [],
+        };
+      }
+    } catch (e) { /* ignore */ }
+    return EMPTY_SCENARIO;
+  }
+
+  // Real courses with the scenario applied, plus planned courses
+  function applyScenario(courses, scenario) {
+    const real = courses.map(c => {
+      const retag = scenario.retags[c.id];
+      const ungraded = c.grade === 'Ungraded';
+      return {
+        ...c,
+        tag: retag || c.tag,
+        grade: ungraded && scenario.expected[c.id] ? scenario.expected[c.id] : c.grade,
+        kind: ungraded ? 'ungraded' : 'graded',
+        moved: !!retag && retag !== c.tag,
+      };
+    });
+    return [...real, ...scenario.planned.map(p => ({ ...p, kind: 'planned', moved: false }))];
+  }
+
+  const gradeLabel = (g) => (g === 'Ungraded' ? '—' : g);
+
+  function WhatIfCard({ c, superseded, locked, onMove, onGrade, onRemove, onDragStart, onDragEnd, isDragging }) {
+    const hypothetical = c.kind !== 'graded';
+    const style =
+      c.kind === 'planned'   ? 'border-dashed border-oxford/50 bg-oxford/[0.04]' :
+      c.kind === 'ungraded'  ? 'border-dashed border-oxford/40 bg-white' :
+                               'border-border-warm bg-white';
+    return (
+      <div
+        draggable={!locked}
+        onDragStart={!locked ? onDragStart : undefined}
+        onDragEnd={!locked ? onDragEnd : undefined}
+        className={`group/card border rounded-md px-2.5 py-2 transition ${style} ${locked ? '' : 'cursor-grab hover:border-oxford hover:shadow-sm'} ${superseded ? 'opacity-60' : ''} ${isDragging ? 'drag-ghost' : ''}`}>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className={`font-mono text-[13px] text-ink truncate ${superseded ? 'line-through decoration-mute/60' : ''}`}>{c.code}</span>
+          <span className="text-[11px] text-mute tabular flex-shrink-0">{c.credits} cr</span>
+          {c.kind === 'planned' && <span className="text-[9px] uppercase tracking-wider font-medium text-oxford flex-shrink-0">Planned</span>}
+          {c.moved && <span title="Retag staged — apply it from the top bar" className="text-[9px] uppercase tracking-wider font-medium px-1 rounded bg-amber-700/10 text-amber-800 flex-shrink-0">Moved</span>}
+          {superseded && <span title="Retaken later — doesn't count" className="text-[9px] uppercase tracking-wider font-medium text-mute flex-shrink-0">Superseded</span>}
+          <span className="flex-1"></span>
+          {c.kind === 'planned' && (
+            <button onClick={onRemove} title="Remove planned course" aria-label={`Remove ${c.code}`}
+              className="text-mute hover:text-red-700 text-sm leading-none px-1 -mr-1 rounded">×</button>
+          )}
+        </div>
+        {c.name && <div className="text-[11px] text-mute truncate mt-0.5" title={c.name}>{c.name}</div>}
+        <div className="flex items-center gap-1.5 mt-1.5">
+          {hypothetical ? (
+            <label className="inline-flex items-center gap-1 text-[10px] text-mute">
+              exp.
+              <select value={c.grade} onChange={(e) => onGrade(e.target.value)}
+                className="text-[11px] font-mono border border-border-warm rounded px-1.5 py-0.5 bg-white text-ink focus:outline-none focus:border-oxford"
+                style={{ backgroundImage: 'none', paddingRight: '0.375rem' }}>
+                {GRADES.map(g => <option key={g} value={g}>{gradeLabel(g)}</option>)}
+              </select>
+            </label>
+          ) : (
+            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-cream text-ink font-medium">{c.grade}</span>
+          )}
+          <span className="text-[10px] text-mute">S{c.sem}</span>
+          <span className="flex-1"></span>
+          {!locked && (
+            <select value={c.tag} onChange={(e) => onMove(e.target.value)} title="Move to another category"
+              aria-label={`Move ${c.code} to category`}
+              className="text-[10px] max-w-[6.5rem] border border-transparent hover:border-border-warm rounded px-1 py-0.5 bg-transparent text-mute hover:text-ink focus:outline-none focus:border-oxford"
+              style={{ backgroundImage: 'none', paddingRight: '0.25rem' }}>
+              {PLAYGROUND_TAGS.map(t => <option key={t} value={t}>{t === c.tag ? '↔ Move…' : `→ ${t}`}</option>)}
+            </select>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function PlanForm({ tag, defaultSem, onAdd, onClose }) {
+    const [d, setD] = useState({ code: '', credits: 6, grade: 'AA', sem: defaultSem });
+    const set = (k, v) => setD(x => ({ ...x, [k]: v }));
+    const submit = (e) => {
+      e.preventDefault();
+      const credits = Number(d.credits);
+      if (!(credits > 0)) return;
+      onAdd({ code: d.code.trim().toUpperCase(), credits, grade: d.grade, sem: Number(d.sem), tag });
+      setD(x => ({ ...x, code: '' }));
+    };
+    const small = "w-full rounded border border-border-warm bg-white px-2 py-1 text-xs text-ink focus:outline-none focus:border-oxford";
+    return (
+      <form onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
+        className="border border-dashed border-oxford/50 rounded-md p-2 bg-oxford/[0.03] space-y-1.5">
+        <input autoFocus className={`${small} font-mono uppercase`} placeholder="Code (optional)" value={d.code} onChange={e => set('code', e.target.value)} />
+        <div className="grid grid-cols-3 gap-1.5">
+          <input type="number" min="0" step="0.5" className={`${small} tabular`} title="Credits" value={d.credits} onChange={e => set('credits', e.target.value)} />
+          <select className={`${small} font-mono`} style={{ backgroundImage: 'none', paddingRight: '0.5rem' }} title="Expected grade" value={d.grade} onChange={e => set('grade', e.target.value)}>
+            {GRADES.map(g => <option key={g} value={g}>{gradeLabel(g)}</option>)}
+          </select>
+          <select className={small} style={{ backgroundImage: 'none', paddingRight: '0.5rem' }} title="Semester" value={d.sem} onChange={e => set('sem', e.target.value)}>
+            {SEMESTERS.map(n => <option key={n} value={n}>S{n}</option>)}
+          </select>
+        </div>
+        <div className="flex justify-end gap-1">
+          <button type="button" onClick={onClose} className="px-2 py-1 rounded text-[11px] text-mute hover:text-ink">Close</button>
+          <button type="submit" className="px-2.5 py-1 rounded text-[11px] font-medium bg-ink text-parchment hover:bg-oxford">Add</button>
+        </div>
+      </form>
+    );
+  }
+
+  // Credits split into graded (solid) vs ungraded/planned (light), counting latest attempts only
+  function bucketCredits(items, superseded) {
+    let graded = 0, pending = 0;
+    for (const c of items) {
+      if (superseded.has(c.id)) continue;
+      const cr = Number(c.credits || 0);
+      if (c.kind === 'graded') graded += cr; else pending += cr;
+    }
+    return { graded, pending, total: graded + pending };
+  }
+
+  function PlayColumn({ tag, items, rule, superseded, dragCourseId, dragCredits, onDrop, renderCard, onPlan, defaultSem }) {
+    const [dragState, setDragState] = useState('none');
+    const [planning, setPlanning] = useState(false);
+    const isAlc = tag === 'ALC';
+    const { graded, pending, total } = bucketCredits(items, superseded);
+    const min = rule ? rule.min : 0, max = rule ? rule.max : Infinity;
+    const status = isAlc ? 'neutral' : total > max ? 'over' : total >= min ? 'met' : 'under';
+    const scaleMax = isAlc ? Math.max(total, 1) : Math.max(max, total, 1);
+    const ring = status === 'over' ? 'border-red-700/40' : status === 'met' ? 'border-emerald-700/40' : 'border-border-warm';
+
+    const handleDragOver = (e) => {
+      e.preventDefault();
+      if (!dragCourseId) return;
+      const here = items.some(c => c.id === dragCourseId);
+      const fits = isAlc || here || total + dragCredits <= max;
+      setDragState(fits ? 'over' : 'reject');
+      e.dataTransfer.dropEffect = fits ? 'move' : 'none';
+    };
+
+    return (
+      <div onDragOver={handleDragOver} onDragLeave={() => setDragState('none')}
+        onDrop={(e) => { e.preventDefault(); setDragState('none'); const id = e.dataTransfer.getData('text/plain'); if (id) onDrop(id, tag); }}
+        className={`flex flex-col bg-white border ${ring} rounded-lg transition ${dragState === 'over' ? 'drag-over' : dragState === 'reject' ? 'drag-over-reject' : ''}`}>
+        <div className="px-3.5 pt-3 pb-2.5 border-b border-border-warm">
+          <div className="flex items-baseline justify-between gap-2 mb-1.5">
+            <h3 className="font-serif text-base text-ink leading-tight truncate" title={tag}>{tag}</h3>
+            {status === 'met' && <span className="text-[10px] font-medium text-emerald-800 flex-shrink-0" title="Minimum met (incl. pending courses)">✓ Met</span>}
+            {status === 'over' && <span className="text-[10px] font-medium text-red-800 flex-shrink-0">Over max</span>}
+            {isAlc && <span className="text-[10px] text-mute flex-shrink-0">No CPI</span>}
+          </div>
+          <div className="text-[11px] text-mute tabular mb-1.5">
+            <span className="text-ink font-medium">{Number(graded.toFixed(1))}</span>
+            {pending > 0 && <span title="Ungraded (in progress) + planned courses"> + {Number(pending.toFixed(1))} pending</span>}
+            {!isAlc && <span> / {min}–{max} cr</span>}
+            {isAlc && <span> cr</span>}
+          </div>
+          {!isAlc && (
+            <div className="relative h-1.5 bg-cream rounded-full overflow-hidden" title={`${graded} graded + ${pending} pending (in progress / planned) of ${min}–${max}`}>
+              <div className={`absolute inset-y-0 left-0 ${status === 'over' ? 'bg-red-700' : status === 'met' ? 'bg-emerald-700' : 'bg-oxford'}`}
+                style={{ width: Math.min(100, graded / scaleMax * 100) + '%' }}></div>
+              <div className={`absolute inset-y-0 ${status === 'over' ? 'bg-red-700/35' : status === 'met' ? 'bg-emerald-700/35' : 'bg-oxford/35'}`}
+                style={{ left: Math.min(100, graded / scaleMax * 100) + '%', width: Math.max(0, Math.min(100, total / scaleMax * 100) - Math.min(100, graded / scaleMax * 100)) + '%' }}></div>
+              {/* min marker */}
+              <div className="absolute inset-y-0 w-px bg-ink/40" style={{ left: Math.min(100, min / scaleMax * 100) + '%' }}></div>
+            </div>
+          )}
+        </div>
+        <div className="flex-1 p-2.5 space-y-2 min-h-[120px]">
+          {items.length === 0 && !planning && (
+            <div className="text-[11px] text-mute italic py-6 text-center">Drop courses here</div>
+          )}
+          {items.map(renderCard)}
+          {planning ? (
+            <PlanForm tag={tag} defaultSem={defaultSem} onAdd={onPlan} onClose={() => setPlanning(false)} />
+          ) : (
+            <button onClick={() => setPlanning(true)}
+              className="w-full text-[11px] text-mute hover:text-ink border border-dashed border-border-warm hover:border-oxford rounded-md py-1.5 transition">
+              + Plan a course
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function PlaygroundView({ courses, profile, scenario, setScenario, onApplyRetags, onReset, notify }) {
+    const [dragCourseId, setDragCourseId] = useState(null);
+    const [coreOpen, setCoreOpen] = useState(false);
+    const [corePlanning, setCorePlanning] = useState(false);
+
+    const all = useMemo(() => applyScenario(courses, scenario), [courses, scenario]);
+    const superseded = useMemo(() => supersededIds(all), [all]);
+    const byTag = useMemo(() => {
+      const g = {};
+      for (const t of TAGS) g[t] = [];
+      for (const c of all) (g[c.tag] || (g[c.tag] = [])).push(c);
+      for (const t of Object.keys(g)) g[t].sort((a, b) => (a.kind === 'planned') - (b.kind === 'planned') || a.sem - b.sem || a.code.localeCompare(b.code));
+      return g;
+    }, [all]);
+
+    const maxSem = courses.reduce((m, c) => Math.max(m, Number(c.sem) || 0), 0);
+    const defaultSem = Math.min(MAX_SEM, maxSem + 1 || 1);
+    const stagedRetags = courses.filter(c => scenario.retags[c.id] && scenario.retags[c.id] !== c.tag).length;
+    const hypotheticalCount = courses.filter(c => c.grade === 'Ungraded').length + scenario.planned.length;
+    const dragItem = all.find(c => c.id === dragCourseId);
+    const dragCredits = dragItem && !superseded.has(dragItem.id) ? Number(dragItem.credits || 0) : 0;
+
+    // ---- scenario edits
+    const moveCourse = (id, newTag) => {
+      const item = all.find(c => c.id === id);
+      if (!item || item.tag === newTag) return;
+      if (item.tag === 'Core course' || newTag === 'Core course') return;
+      const rule = profile[TAG_TO_PROFILE_KEY[newTag]];
+      if (newTag !== 'ALC' && rule) {
+        const current = bucketCredits(byTag[newTag] || [], superseded).total;
+        const add = superseded.has(id) ? 0 : Number(item.credits || 0);
+        if (current + add > rule.max) {
+          notify(`Can't move — ${newTag} would hit ${Number((current + add).toFixed(1))} cr (max ${rule.max}).`);
+          return;
+        }
+      }
+      setScenario(s => {
+        if (item.kind === 'planned') {
+          return { ...s, planned: s.planned.map(p => p.id === id ? { ...p, tag: newTag } : p) };
+        }
+        const original = courses.find(c => c.id === id).tag;
+        const retags = { ...s.retags };
+        if (newTag === original) delete retags[id]; else retags[id] = newTag;
+        return { ...s, retags };
+      });
+    };
+    const setGrade = (item, grade) => setScenario(s => item.kind === 'planned'
+      ? { ...s, planned: s.planned.map(p => p.id === item.id ? { ...p, grade } : p) }
+      : { ...s, expected: { ...s.expected, [item.id]: grade } });
+    const removePlanned = (id) => setScenario(s => ({ ...s, planned: s.planned.filter(p => p.id !== id) }));
+    const addPlanned = (p) => setScenario(s => {
+      const n = s.planned.length + 1;
+      return { ...s, planned: [...s.planned, { ...p, id: 'plan-' + newId(), code: p.code || `PLANNED-${n}`, name: '' }] };
+    });
+    const fillExpected = (grade) => {
+      if (!grade) return;
+      setScenario(s => {
+        const expected = { ...s.expected };
+        for (const c of courses) if (c.grade === 'Ungraded') expected[c.id] = grade;
+        return { ...s, expected, planned: s.planned.map(p => ({ ...p, grade })) };
+      });
+    };
+
+    // ---- projections (current = transcript as-is; projected = with scenario)
+    const metrics = [
+      { label: 'Major', pred: isMajor, always: true },
+      { label: 'Minor 1', pred: isMinor1 },
+      { label: 'Minor 2', pred: isMinor2 },
+      { label: 'Honors', pred: isHonors },
+    ].filter(m => m.always || all.some(m.pred))
+     .map(m => ({ ...m, now: computeCPI(courses, m.pred).value, next: computeCPI(all, m.pred).value }));
+
+    const renderCard = (c) => (
+      <WhatIfCard key={c.id} c={c}
+        superseded={superseded.has(c.id)}
+        locked={c.tag === 'Core course'}
+        isDragging={dragCourseId === c.id}
+        onDragStart={(e) => { e.dataTransfer.setData('text/plain', c.id); e.dataTransfer.effectAllowed = 'move'; setDragCourseId(c.id); }}
+        onDragEnd={() => setDragCourseId(null)}
+        onMove={(t) => moveCourse(c.id, t)}
+        onGrade={(g) => setGrade(c, g)}
+        onRemove={() => removePlanned(c.id)} />
+    );
+
+    const core = byTag['Core course'] || [];
+    const coreCr = bucketCredits(core, superseded);
+    const rows = [
+      { title: 'Electives', tags: ['Department elective', 'Institute elective', 'HASMED elective', 'Flexible elective'] },
+      { title: 'Programs', tags: ['Minor 1', 'Minor 2', 'Honors', 'ALC'] },
+    ];
+
+    return (
+      <div>
+        {/* Sticky projection + actions bar */}
+        <div className="sticky top-[73px] z-20 bg-parchment/95 backdrop-blur-sm border-b border-border-warm">
+          <div className="max-w-7xl mx-auto px-6 py-3 flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-stretch gap-2 flex-wrap">
+              {metrics.map(m => {
+                const delta = m.now !== null && m.next !== null ? m.next - m.now : null;
+                return (
+                  <div key={m.label} className="bg-white border border-border-warm rounded-md px-3 py-2 min-w-[150px]">
+                    <p className="text-[10px] uppercase tracking-[0.16em] text-mute mb-0.5">{m.label} CPI</p>
+                    <p className="text-sm tabular text-ink whitespace-nowrap">
+                      <span className="text-mute">{formatCPI(m.now)}</span>
+                      <span className="text-mute mx-1">→</span>
+                      <span className="font-serif text-xl leading-none">{formatCPI(m.next)}</span>
+                      {delta !== null && Math.abs(delta) >= 0.005 && (
+                        <span className={`ml-1.5 text-[11px] ${delta > 0 ? 'text-emerald-800' : 'text-red-800'}`}>
+                          {delta > 0 ? '▲' : '▼'}{Math.abs(delta).toFixed(2)}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className="inline-flex items-center gap-1.5 text-xs text-mute">
+                Fill expected
+                <select value="" onChange={(e) => fillExpected(e.target.value)} disabled={hypotheticalCount === 0}
+                  className="text-xs font-mono border border-border-warm rounded-md px-2 py-1.5 bg-white text-ink focus:outline-none focus:border-oxford disabled:opacity-50"
+                  style={{ backgroundImage: 'none', paddingRight: '0.5rem' }}>
+                  <option value="">grade…</option>
+                  {LETTER_GRADES.map(g => <option key={g} value={g}>{g}</option>)}
+                </select>
+              </label>
+              <button onClick={onApplyRetags} disabled={stagedRetags === 0} className={btnPrimary}
+                title="Write the staged category changes to your transcript">
+                Apply retags{stagedRetags ? ` (${stagedRetags})` : ''}
+              </button>
+              <button onClick={onReset} className={btnSecondary}>Reset scenario</button>
+            </div>
+          </div>
+        </div>
+
+        <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
+          <p className="text-xs text-mute">
+            Drag cards between categories, give <span className="text-ink">ungraded</span> courses an expected grade, or <span className="text-ink">plan</span> future courses.
+            Nothing here changes your transcript until you click <span className="text-ink">Apply retags</span> — expected grades and planned courses stay in this scenario.
+          </p>
+
+          {/* Core strip (collapsed by default; cards are locked) */}
+          <div className="bg-white border border-border-warm rounded-lg">
+            <button onClick={() => setCoreOpen(o => !o)} aria-expanded={coreOpen}
+              className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-cream/40 rounded-lg transition">
+              <span className="flex items-center gap-2">
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className={`text-mute transition-transform ${coreOpen ? 'rotate-90' : ''}`}><path fill="currentColor" d="M3 1l5 4-5 4z"/></svg>
+                <span className="font-serif text-base text-ink">Core courses</span>
+                <span className="text-[11px] text-mute">locked · counts toward Major CPI</span>
+              </span>
+              <span className="text-[11px] text-mute tabular">
+                <span className="text-ink font-medium">{Number(coreCr.graded.toFixed(1))}</span>
+                {coreCr.pending > 0 && ` + ${Number(coreCr.pending.toFixed(1))} pending`} cr · {core.length} courses
+              </span>
+            </button>
+            {coreOpen && (
+              <div className="px-4 pb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {core.map(renderCard)}
+                {corePlanning ? (
+                  <PlanForm tag="Core course" defaultSem={defaultSem} onAdd={addPlanned} onClose={() => setCorePlanning(false)} />
+                ) : (
+                  <button onClick={() => setCorePlanning(true)}
+                    className="text-[11px] text-mute hover:text-ink border border-dashed border-border-warm hover:border-oxford rounded-md py-2 transition">
+                    + Plan a core course
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {rows.map(row => (
+            <div key={row.title}>
+              <p className="text-[11px] uppercase tracking-[0.2em] text-mute mb-2">{row.title}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+                {row.tags.map(tag => (
+                  <PlayColumn key={tag} tag={tag} items={byTag[tag] || []}
+                    rule={profile[TAG_TO_PROFILE_KEY[tag]]}
+                    superseded={superseded}
+                    dragCourseId={dragCourseId} dragCredits={dragCredits}
+                    onDrop={moveCourse} renderCard={renderCard}
+                    onPlan={addPlanned} defaultSem={defaultSem} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // ============================================================
+  // STATISTICS
+  // ============================================================
+  // Tags folded into 5 groups so the stacked chart stays within a validated palette
+  const STAT_GROUPS = [
+    { key: 'core',  label: 'Core',      color: 'var(--s1)', tags: ['Core course'] },
+    { key: 'elec',  label: 'Electives', color: 'var(--s2)', tags: ['Department elective', 'Institute elective', 'HASMED elective', 'Flexible elective'] },
+    { key: 'minor', label: 'Minor',     color: 'var(--s3)', tags: ['Minor 1', 'Minor 2'] },
+    { key: 'hon',   label: 'Honors',    color: 'var(--s4)', tags: ['Honors'] },
+    { key: 'alc',   label: 'ALC',       color: 'var(--s5)', tags: ['ALC'] },
+  ];
+  const groupKey = (tag) => (STAT_GROUPS.find(g => g.tags.includes(tag)) || STAT_GROUPS[1]).key;
+  const LETTER_GRADES = ['AA', 'AP', 'AB', 'BB', 'BC', 'CC', 'CD', 'DD'];
+  const f2 = (v) => (v === null || v === undefined || Number.isNaN(v) ? '—' : v.toFixed(2));
+  const fcr = (v) => `${Number(v.toFixed(1))} cr`;
+  const codePrefix = (c) => (normCode(c.code).match(/^[A-Z]+/) || ['?'])[0];
+
+  // Weighted grade average over graded, non-ALC courses
+  function wavg(list) {
+    let w = 0, t = 0, n = 0;
+    for (const c of list) {
+      if (c.tag === 'ALC') continue;
+      const p = gradePoints(c.grade);
+      if (p === null) continue;
+      const cr = Number(c.credits || 0);
+      w += p * cr; t += cr; n++;
+    }
+    return { value: t ? w / t : null, w, t, n };
+  }
+
+  function computeStats(courses, scope) {
+    const inScope = (c) => c.tag !== 'ALC' && (scope === 'major' ? MAJOR_TAGS.has(c.tag) : true);
+    const sems = [...new Set(courses.map(c => Number(c.sem)))].sort((a, b) => a - b);
+    const counted = latestAttempts(courses);
+    const scoped = counted.filter(inScope);
+    const overall = wavg(scoped);
+
+    // SPI keeps each semester's own attempts; CPI thru S_n uses latest attempts up to n
+    const trend = sems.map(s => {
+      const spi = wavg(latestAttempts(courses.filter(c => Number(c.sem) === s)).filter(inScope));
+      const cpi = wavg(latestAttempts(courses.filter(c => Number(c.sem) <= s)).filter(inScope));
+      return { sem: s, spi: spi.value, spiCr: spi.t, cpi: cpi.value, cpiCr: cpi.t };
+    });
+
+    // Load per semester: everything taken (incl. ungraded/in-progress and superseded attempts)
+    const creditsBySem = sems.map(s => {
+      const row = { sem: s, total: 0 };
+      for (const g of STAT_GROUPS) row[g.key] = 0;
+      for (const c of courses) if (Number(c.sem) === s) {
+        const cr = Number(c.credits || 0);
+        row[groupKey(c.tag)] += cr; row.total += cr;
+      }
+      return row;
+    });
+
+    const gradeDist = LETTER_GRADES.map(g => {
+      const list = scoped.filter(c => c.grade === g);
+      return { grade: g, credits: sumCredits(list), count: list.length };
+    });
+
+    const byTag = TAGS.filter(t => t !== 'ALC' && scoped.some(c => c.tag === t))
+      .map(t => ({ label: t, ...wavg(scoped.filter(c => c.tag === t)) }))
+      .filter(r => r.t > 0);
+
+    const prefixes = [...new Set(scoped.map(codePrefix))];
+    const byPrefix = prefixes
+      .map(p => ({ label: p, ...wavg(scoped.filter(c => codePrefix(c) === p)) }))
+      .filter(r => r.t > 0)
+      .sort((a, b) => b.t - a.t);
+
+    // CPI gain if this course had been AA/AP (10 points)
+    const drags = overall.t === 0 ? [] : scoped
+      .filter(c => { const p = gradePoints(c.grade); return p !== null && p < 10; })
+      .map(c => ({ course: c, gain: (10 - gradePoints(c.grade)) * Number(c.credits) / overall.t }))
+      .sort((a, b) => b.gain - a.gain)
+      .slice(0, 8);
+
+    const spiPts = trend.filter(r => r.spi !== null);
+    let consistency = null;
+    if (spiPts.length >= 2) {
+      const mean = spiPts.reduce((s, r) => s + r.spi, 0) / spiPts.length;
+      const sd = Math.sqrt(spiPts.reduce((s, r) => s + (r.spi - mean) ** 2, 0) / spiPts.length);
+      const xm = spiPts.reduce((s, r) => s + r.sem, 0) / spiPts.length;
+      const num = spiPts.reduce((s, r) => s + (r.sem - xm) * (r.spi - mean), 0);
+      const den = spiPts.reduce((s, r) => s + (r.sem - xm) ** 2, 0);
+      consistency = { mean, sd, slope: den ? num / den : 0, n: spiPts.length };
+    }
+
+    const gradedAll = counted.filter(c => gradePoints(c.grade) !== null);
+    const topCredits = sumCredits(scoped.filter(c => c.grade === 'AA' || c.grade === 'AP'));
+    const best = spiPts.length ? spiPts.reduce((a, b) => (b.spi > a.spi ? b : a)) : null;
+    const worst = spiPts.length ? spiPts.reduce((a, b) => (b.spi < a.spi ? b : a)) : null;
+
+    return {
+      overall, trend, creditsBySem, gradeDist, byTag, byPrefix, drags, consistency, best, worst,
+      earnedCredits: sumCredits(gradedAll),
+      gradedCount: gradedAll.length,
+      inProgress: counted.filter(c => c.grade === 'Ungraded'),
+      topShare: overall.t ? topCredits / overall.t : null,
+    };
+  }
+
+  // Credits still to be graded in this scope:
+  //   ungraded Core courses + per category max(min, logged) − graded.
+  // Optional programs (Minor 1/2, Honors) only count once you've logged a course in them.
+  function computeRemaining(courses, profile, scope) {
+    const counted = latestAttempts(courses);
+    const isGraded = (c) => gradePoints(c.grade) !== null;
+    const parts = [];
+
+    const coreUngraded = counted.filter(c => c.tag === 'Core course' && c.grade === 'Ungraded');
+    if (coreUngraded.length) {
+      parts.push({
+        label: 'Core (ungraded)',
+        detail: coreUngraded.length <= 3 ? coreUngraded.map(c => c.code).join(', ') : `${coreUngraded.length} courses`,
+        value: sumCredits(coreUngraded),
+      });
+    }
+
+    const tags = scope === 'major'
+      ? ['Department elective', 'Institute elective', 'HASMED elective', 'Flexible elective']
+      : PROFILE_TAGS;
+    for (const tag of tags) {
+      const rule = profile && profile[TAG_TO_PROFILE_KEY[tag]];
+      if (!rule) continue;
+      const inTag = counted.filter(c => c.tag === tag);
+      if (['Minor 1', 'Minor 2', 'Honors'].includes(tag) && inTag.length === 0) continue;
+      const logged = sumCredits(inTag);
+      const graded = sumCredits(inTag.filter(isGraded));
+      const value = Math.max(rule.min, logged) - graded;
+      if (value <= 0) continue;
+      parts.push({
+        label: tag,
+        detail: logged > rule.min ? `${Number(value.toFixed(1))} cr logged, ungraded` : `min ${rule.min} − ${Number(graded.toFixed(1))} graded`,
+        value,
+      });
+    }
+    return { total: parts.reduce((s, p) => s + p.value, 0), parts };
+  }
+
+  // ---- chart plumbing
+  function useTip() {
+    const ref = useRef(null);
+    const [tip, setTip] = useState(null);
+    // Track the container's real width so charts render at 1:1 pixels (text never scales)
+    const [width, setWidth] = useState(600);
+    useEffect(() => {
+      if (!ref.current || typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry.contentRect.width))));
+      ro.observe(ref.current);
+      return () => ro.disconnect();
+    }, []);
+    const place = (x, y, lines) => {
+      const w = ref.current ? ref.current.getBoundingClientRect().width : 0;
+      setTip({ x, y, lines, flip: x > w - 180 });
+    };
+    const onMove = (e, lines) => {
+      const r = ref.current.getBoundingClientRect();
+      place(e.clientX - r.left, e.clientY - r.top, lines);
+    };
+    // Keyboard focus shows the same tooltip as hover, anchored to the focused mark
+    const onFocus = (e, lines) => {
+      const r = ref.current.getBoundingClientRect();
+      const b = e.currentTarget.getBoundingClientRect();
+      place(b.left - r.left + b.width / 2, b.top - r.top, lines);
+    };
+    return { ref, tip, width, onMove, onFocus, hide: () => setTip(null) };
+  }
+
+  function TipBox({ tip }) {
+    if (!tip) return null;
+    return (
+      <div className="pointer-events-none absolute z-10 bg-ink text-parchment text-[11px] leading-relaxed rounded-md px-2.5 py-1.5 shadow-lg whitespace-nowrap"
+        style={{ top: tip.y + 14, ...(tip.flip ? { right: `calc(100% - ${tip.x - 14}px)` } : { left: tip.x + 14 }) }}>
+        {tip.lines.map((l, i) => <div key={i} className={i === 0 ? 'font-medium' : 'text-parchment/80'}>{l}</div>)}
+      </div>
+    );
+  }
+
+  function Legend({ items }) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-mute">
+        {items.map(it => (
+          <span key={it.label} className="inline-flex items-center gap-1.5">
+            {it.line
+              ? <span className="inline-block w-4 h-0.5 rounded" style={{ background: it.color }}></span>
+              : <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: it.color }}></span>}
+            {it.label}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
+  function ChartCard({ title, subtitle, legend, table, children, className = '' }) {
+    const [asTable, setAsTable] = useState(false);
+    return (
+      <div className={`bg-white border border-border-warm rounded-lg p-5 ${className}`}>
+        <div className="flex items-start justify-between gap-3 mb-3">
+          <div>
+            <h3 className="font-serif text-lg text-ink leading-tight">{title}</h3>
+            {subtitle && <p className="text-xs text-mute mt-0.5">{subtitle}</p>}
+          </div>
+          {table && (
+            <button onClick={() => setAsTable(v => !v)}
+              className="flex-shrink-0 text-[11px] text-mute hover:text-ink px-2 py-1 rounded border border-border-warm hover:bg-cream transition">
+              {asTable ? 'Chart' : 'Table'}
+            </button>
+          )}
+        </div>
+        {!asTable && legend && <div className="mb-3">{legend}</div>}
+        {asTable ? table : children}
+      </div>
+    );
+  }
+
+  function DataTable({ head, rows }) {
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs tabular">
+          <thead>
+            <tr className="text-[10px] uppercase tracking-wider text-mute border-b border-border-warm">
+              {head.map((h, i) => <th key={i} className={`py-1.5 font-medium ${i ? 'text-right' : 'text-left'}`}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border-warm">
+            {rows.map((r, ri) => (
+              <tr key={ri}>{r.map((v, i) => <td key={i} className={`py-1.5 ${i ? 'text-right' : 'text-left'} text-ink`}>{v}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  // Bar with 4px rounded data-end, square at the baseline
+  const topRounded = (x, y, w, h, r = 4) => {
+    r = Math.max(0, Math.min(r, w / 2, h));
+    return `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
+  };
+
+  const niceMax = (v) => {
+    if (v <= 0) return 1;
+    const step = Math.pow(10, Math.floor(Math.log10(v)));
+    for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (v <= m * step) return m * step;
+    return 10 * step;
+  };
+
+  const M = { l: 40, r: 56, t: 12, b: 28 };
+  // Chart frame at the container's real width: { W, H, PW, PH }
+  const frame = (W, H) => ({ W, H, PW: W - M.l - M.r, PH: H - M.t - M.b });
+
+  // ---- 2. SPI & CPI trend (two lines, one shared grade-point axis)
+  function TrendChart({ trend }) {
+    const { ref, tip, width, onMove, onFocus, hide } = useTip();
+    const [hover, setHover] = useState(null);
+    const { W: VB_W, H: VB_H, PW, PH } = frame(width, 260);
+    const vals = trend.flatMap(r => [r.spi, r.cpi]).filter(v => v !== null);
+    if (vals.length === 0) return <p ref={ref} className="text-sm text-mute py-10 text-center">No graded semesters yet.</p>;
+    // Zoom the axis to the data: pick a tick step from the span, floor the minimum to it
+    const hi = 10;
+    const span = hi - Math.min(...vals);
+    const step = span <= 0.5 ? 0.1 : span <= 1.25 ? 0.25 : span <= 3 ? 0.5 : 1;
+    let lo = Math.max(0, Math.floor((Math.min(...vals) - step / 2) / step) * step);
+    if (hi - lo < 3 * step) lo = hi - 3 * step;
+    const ticks = [];
+    for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(Number(v.toFixed(2)));
+    const band = PW / trend.length;
+    const x = (i) => M.l + band * (i + 0.5);
+    const y = (v) => M.t + (hi - v) / (hi - lo) * PH;
+
+    const series = [
+      { key: 'spi', label: 'SPI', color: 'var(--s1)' },
+      { key: 'cpi', label: 'CPI (cumulative)', color: 'var(--s2)' },
+    ];
+    const pathFor = (key) => {
+      let d = '', pen = false;
+      trend.forEach((r, i) => {
+        if (r[key] === null) { pen = false; return; }
+        d += `${pen ? 'L' : 'M'}${x(i)},${y(r[key])} `; pen = true;
+      });
+      return d;
+    };
+    // Endpoint labels, nudged apart if they would collide
+    const ends = series.map(s => {
+      let i = trend.length - 1;
+      while (i >= 0 && trend[i][s.key] === null) i--;
+      return i < 0 ? null : { ...s, i, v: trend[i][s.key], ly: y(trend[i][s.key]) };
+    }).filter(Boolean);
+    if (ends.length === 2 && Math.abs(ends[0].ly - ends[1].ly) < 12) {
+      const [a, b] = ends[0].ly <= ends[1].ly ? [ends[0], ends[1]] : [ends[1], ends[0]];
+      const mid = (a.ly + b.ly) / 2; a.ly = mid - 6; b.ly = mid + 6;
+    }
+    const tipLines = (r) => [
+      `Semester ${r.sem}`,
+      `SPI ${f2(r.spi)}${r.spi !== null ? ` · ${fcr(r.spiCr)}` : ' · no graded courses'}`,
+      `CPI thru S${r.sem} ${f2(r.cpi)}`,
+    ];
+
+    return (
+      <div ref={ref} className="relative" onMouseLeave={() => { hide(); setHover(null); }}>
+        <svg viewBox={`0 0 ${VB_W} ${VB_H}`} className="w-full h-auto block" role="img"
+          aria-label="Line chart of SPI and cumulative CPI by semester">
+          {ticks.map(t => (
+            <g key={t}>
+              <line x1={M.l} x2={VB_W - M.r} y1={y(t)} y2={y(t)} stroke={t === lo ? 'var(--axis)' : 'var(--grid)'} strokeWidth="1" />
+              <text x={M.l - 8} y={y(t) + 3.5} textAnchor="end" fontSize="11" fill="#6b7280" className="tabular">{t.toFixed(step < 0.5 ? 2 : 1)}</text>
+            </g>
+          ))}
+          {trend.map((r, i) => (
+            <text key={r.sem} x={x(i)} y={VB_H - 8} textAnchor="middle" fontSize="11" fill="#6b7280">S{r.sem}</text>
+          ))}
+          {hover !== null && (
+            <line x1={x(hover)} x2={x(hover)} y1={M.t} y2={M.t + PH} stroke="var(--axis)" strokeWidth="1" />
+          )}
+          {series.map(s => (
+            <path key={s.key} d={pathFor(s.key)} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+          ))}
+          {series.map(s => trend.map((r, i) => r[s.key] === null ? null : (
+            <circle key={s.key + r.sem} cx={x(i)} cy={y(r[s.key])} r={hover === i ? 5 : 4}
+              fill={s.color} stroke="var(--surface)" strokeWidth="2" />
+          )))}
+          {ends.map(e => (
+            <text key={e.key} x={x(e.i) + 9} y={e.ly + 3.5} fontSize="11" fill="#1a1d29" className="tabular">
+              {e.key === 'spi' ? 'SPI' : 'CPI'} {f2(e.v)}
+            </text>
+          ))}
+          {/* Hit columns: full band width, keyboard-focusable */}
+          {trend.map((r, i) => (
+            <rect key={'hit' + r.sem} x={M.l + band * i} y={M.t} width={band} height={PH} fill="transparent"
+              tabIndex="0" aria-label={tipLines(r).join(', ')} style={{ outline: 'none' }}
+              onMouseMove={(e) => { setHover(i); onMove(e, tipLines(r)); }}
+              onFocus={(e) => { setHover(i); onFocus(e, tipLines(r)); }}
+              onBlur={() => { setHover(null); hide(); }} />
+          ))}
+        </svg>
+        <TipBox tip={tip} />
+      </div>
+    );
+  }
+
+  // ---- generic vertical bar chart (stacked when `keys` has > 1 entry)
+  function BarChart({ rows, keys, xLabel, tipLines, ariaLabel }) {
+    const { ref, tip, width, onMove, onFocus, hide } = useTip();
+    const [hover, setHover] = useState(null);
+    const { W: VB_W, H: VB_H, PW, PH } = frame(width, 220);
+    const totals = rows.map(r => keys.reduce((s, k) => s + (r[k.key] || 0), 0));
+    const max = niceMax(Math.max(0, ...totals));
+    const nTicks = [4, 5, 3, 2].find(n => Number.isInteger(max / n)) || 4;
+    const ticks = Array.from({ length: nTicks + 1 }, (_, i) => (max / nTicks) * i);
+    const band = PW / Math.max(1, rows.length);
+    const bw = Math.min(36, band * 0.6);
+    const y = (v) => M.t + PH - (v / max) * PH;
+
+    return (
+      <div ref={ref} className="relative" onMouseLeave={() => { hide(); setHover(null); }}>
+        <svg viewBox={`0 0 ${VB_W} ${VB_H}`} className="w-full h-auto block" role="img" aria-label={ariaLabel}>
+          {ticks.map((t, i) => (
+            <g key={i}>
+              <line x1={M.l} x2={VB_W - M.r} y1={y(t)} y2={y(t)} stroke={i === 0 ? 'var(--axis)' : 'var(--grid)'} strokeWidth="1" />
+              <text x={M.l - 8} y={y(t) + 3.5} textAnchor="end" fontSize="11" fill="#6b7280" className="tabular">{Number(t.toFixed(1))}</text>
+            </g>
+          ))}
+          {rows.map((r, i) => {
+            const cx = M.l + band * (i + 0.5);
+            const segs = keys.filter(k => (r[k.key] || 0) > 0);
+            let cum = 0;
+            return (
+              <g key={i} opacity={hover === null || hover === i ? 1 : 0.55}>
+                {segs.map((k, si) => {
+                  const v = r[k.key];
+                  const top = y(cum + v);
+                  let bottom = y(cum);
+                  if (si > 0) bottom -= 2; // 2px surface gap between stacked fills
+                  cum += v;
+                  const h = Math.max(0, bottom - top);
+                  return si === segs.length - 1
+                    ? <path key={k.key} d={topRounded(cx - bw / 2, top, bw, h)} fill={k.color} />
+                    : <rect key={k.key} x={cx - bw / 2} y={top} width={bw} height={h} fill={k.color} />;
+                })}
+                <text x={cx} y={VB_H - 8} textAnchor="middle" fontSize="11" fill="#6b7280">{xLabel(r)}</text>
+              </g>
+            );
+          })}
+          {rows.map((r, i) => (
+            <rect key={'hit' + i} x={M.l + band * i} y={M.t} width={band} height={PH} fill="transparent"
+              tabIndex="0" aria-label={tipLines(r).join(', ')} style={{ outline: 'none' }}
+              onMouseMove={(e) => { setHover(i); onMove(e, tipLines(r)); }}
+              onFocus={(e) => { setHover(i); onFocus(e, tipLines(r)); }}
+              onBlur={() => { setHover(null); hide(); }} />
+          ))}
+        </svg>
+        <TipBox tip={tip} />
+      </div>
+    );
+  }
+
+  // ---- dot plot rows (GPA by category / prefix): zoomed axis, value printed beside each row
+  function DotRows({ rows }) {
+    if (rows.length === 0) return <p className="text-sm text-mute py-6 text-center">No graded courses in this view.</p>;
+    const lo = Math.max(0, Math.floor((Math.min(...rows.map(r => r.value)) - 0.1) * 2) / 2);
+    const hi = 10;
+    const pct = (v) => ((v - lo) / (hi - lo)) * 100;
+    return (
+      <div>
+        <div className="grid grid-cols-[minmax(0,9rem)_1fr_7rem] gap-3 text-[10px] text-mute tabular mb-1">
+          <span></span>
+          <div className="flex justify-between"><span>{lo.toFixed(1)}</span><span>{hi.toFixed(1)}</span></div>
+          <span></span>
+        </div>
+        <div className="space-y-1.5">
+          {rows.map(r => (
+            <div key={r.label} className="grid grid-cols-[minmax(0,9rem)_1fr_7rem] gap-3 items-center">
+              <span className="text-xs text-ink truncate" title={r.label}>{r.label}</span>
+              <div className="relative h-5">
+                <div className="absolute inset-x-0 top-1/2 h-px bg-border-warm"></div>
+                <div className="absolute top-1/2 w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full ring-2 ring-white"
+                  style={{ left: pct(r.value) + '%', background: 'var(--s1)' }}></div>
+              </div>
+              <span className="text-xs tabular text-right"><span className="text-ink font-medium">{f2(r.value)}</span> <span className="text-mute">· {fcr(r.t)}</span></span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // ---- 9. Target CPI calculator
+  function TargetCalculator({ overall, remainingCalc, scopeLabel }) {
+    const [target, setTarget] = useState(() => overall.value !== null ? Math.min(10, Number(overall.value.toFixed(2))) : 8);
+    const [override, setOverride] = useState(null); // null = use the calculated remaining credits
+    const remaining = override !== null ? override : remainingCalc.total;
+    const T = Number(target), R = Number(remaining);
+    const valid = T > 0 && T <= 10 && R > 0;
+    const W = overall.w, C = overall.t;
+    const needed = valid ? (T * (C + R) - W) / R : null;
+    const maxCpi = valid ? (W + 10 * R) / (C + R) : null;
+    const minCpi = valid ? (W + 4 * R) / (C + R) : null;
+    // Grade needed on average, rounded up to the next letter that achieves it
+    const neededLetter = needed === null ? null : needed > 10 ? null : needed <= 4 ? 'DD' :
+      ({ 10: 'AA/AP', 9: 'AB', 8: 'BB', 7: 'BC', 6: 'CC', 5: 'CD', 4: 'DD' })[Math.ceil(needed - 1e-9)];
+
+    // Fewest credits (all AA/AP) that would reach the target
+    const creditsNeeded = (T < 10 && T * C > W) ? Math.ceil((T * C - W) / (10 - T) - 1e-9) : null;
+
+    let verdict, tone;
+    if (!(T > 0 && T <= 10)) { verdict = 'Enter a target between 0 and 10.'; tone = 'text-mute'; }
+    else if (!(R > 0)) { verdict = 'No credits remaining in this view — type a number to explore.'; tone = 'text-mute'; }
+    else if (needed > 10) {
+      verdict = T >= 10 && W < 10 * C
+        ? `A perfect 10 is no longer possible — even all AA gets you to ${f2(maxCpi)}.`
+        : `Not reachable with ${Number(R.toFixed(1))} credits — even all AA gets you to ${f2(maxCpi)}. You'd need at least ${creditsNeeded} more credits, all AA/AP.`;
+      tone = 'text-red-800';
+    }
+    else if (needed <= 4) { verdict = `Already safe — even all DD keeps you at ${f2(minCpi)}.`; tone = 'text-emerald-800'; }
+    else { verdict = `You need an average of ${needed.toFixed(2)} — about ${neededLetter} or better.`; tone = 'text-ink'; }
+
+    return (
+      <div className="grid md:grid-cols-[220px_1fr] gap-5 items-start">
+        <div className="space-y-3">
+          <div>
+            <label className={labelCls}>Target {scopeLabel} CPI</label>
+            <input type="number" min="0" max="10" step="0.01" value={target} onChange={e => setTarget(e.target.value)} className={`${inputCls} tabular`} />
+          </div>
+          <div>
+            <label className={labelCls}>Credits remaining</label>
+            <input type="number" min="0" step="1" value={remaining} onChange={e => setOverride(e.target.value)} className={`${inputCls} tabular`} />
+            {override !== null ? (
+              <p className="text-[10px] text-mute mt-1">
+                Custom value · <button onClick={() => setOverride(null)} className="underline underline-offset-2 hover:text-ink">Reset to calculated ({Number(remainingCalc.total.toFixed(1))})</button>
+              </p>
+            ) : remainingCalc.parts.length > 0 ? (
+              <div className="mt-2 space-y-0.5">
+                {remainingCalc.parts.map(p => (
+                  <div key={p.label} className="flex justify-between gap-2 text-[10px] text-mute tabular">
+                    <span className="truncate" title={p.detail}>{p.label} <span className="text-mute/70">({p.detail})</span></span>
+                    <span className="text-ink">{Number(p.value.toFixed(1))}</span>
+                  </div>
+                ))}
+                <p className="text-[10px] text-mute/80 pt-1">From your credit rules (Settings) and ungraded courses.</p>
+              </div>
+            ) : (
+              <p className="text-[10px] text-mute mt-1">All requirements in this view are graded — type a number to explore.</p>
+            )}
+          </div>
+        </div>
+        <div className="bg-cream/40 border border-border-warm rounded-md p-4">
+          <p className="text-[10px] uppercase tracking-[0.18em] text-mute mb-1">Current</p>
+          <p className="text-sm text-ink mb-3 tabular">{f2(overall.value)} over {fcr(C)}</p>
+          <p className={`text-base font-medium leading-snug ${tone}`}>{verdict}</p>
+          {valid && (
+            <p className="text-xs text-mute mt-3 tabular">Range still possible: {f2(minCpi)} (all DD) to {f2(maxCpi)} (all AA).</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function StatTile({ label, value, sub }) {
+    return (
+      <div className="bg-white border border-border-warm rounded-lg p-4">
+        <p className="text-[10px] uppercase tracking-[0.18em] text-mute font-medium mb-2">{label}</p>
+        <p className="font-serif text-3xl text-ink leading-none mb-2">{value}</p>
+        <p className="text-[11px] text-mute">{sub}</p>
+      </div>
+    );
+  }
+
+  function StatisticsView({ courses, profile }) {
+    const [scope, setScope] = useState('major');
+    const s = useMemo(() => computeStats(courses, scope), [courses, scope]);
+    const remaining = useMemo(() => computeRemaining(courses, profile, scope), [courses, profile, scope]);
+    const scopeLabel = scope === 'major' ? 'Major' : 'Overall';
+
+    if (courses.length === 0) {
+      return (
+        <div className="max-w-7xl mx-auto px-6 py-16 text-center">
+          <p className="text-mute text-sm">No courses yet. Log courses on the Transcript tab (or import a JSON) to see statistics.</p>
+        </div>
+      );
+    }
+
+    const c = s.consistency;
+    const consistencyText = !c ? 'Need at least two graded semesters to measure consistency.' : (() => {
+      const steady = c.sd < 0.15 ? 'very consistent' : c.sd < 0.4 ? 'fairly consistent' : 'quite variable';
+      const dir = Math.abs(c.slope) < 0.02 ? 'holding steady' : c.slope > 0 ? `trending up (+${c.slope.toFixed(2)} per semester)` : `trending down (${c.slope.toFixed(2)} per semester)`;
+      return `Across ${c.n} graded semesters your SPI averages ${f2(c.mean)} and varies by ±${c.sd.toFixed(2)} — ${steady}, and ${dir}.`;
+    })();
+
+    return (
+      <div className="viz max-w-7xl mx-auto px-6 py-8 space-y-6">
+        {/* Scope filter: one control, scopes every chart below */}
+        <div className="flex items-end justify-between gap-4 flex-wrap">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.2em] text-mute mb-1">Statistics</p>
+            <h2 className="font-serif text-2xl text-ink">How your degree is going</h2>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-mute hidden sm:inline">
+              {scope === 'major' ? 'Core + electives (matches the portal)' : 'Everything except ALC (incl. Minor, Honors)'}
+            </span>
+            <div className="flex items-center border border-border-warm rounded-md bg-white p-0.5">
+              {[['major', 'Major'], ['overall', 'Overall']].map(([k, l]) => (
+                <button key={k} onClick={() => setScope(k)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded transition ${scope === k ? 'bg-ink text-parchment' : 'text-mute hover:text-ink'}`}>{l}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* 1. Overview tiles */}
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          <StatTile label={`${scopeLabel} CPI`} value={f2(s.overall.value)} sub={`${fcr(s.overall.t)} · ${s.overall.n} courses`} />
+          <StatTile label="Credits earned" value={Number(s.earnedCredits.toFixed(1))} sub={`all graded courses, incl. ALC`} />
+          <StatTile label="Courses" value={s.gradedCount} sub={s.inProgress.length ? `+ ${s.inProgress.length} in progress` : 'all graded'} />
+          <StatTile label="Best SPI" value={s.best ? f2(s.best.spi) : '—'} sub={s.best ? `Semester ${s.best.sem}` : 'no graded semesters'} />
+          <StatTile label="Lowest SPI" value={s.worst ? f2(s.worst.spi) : '—'} sub={s.worst ? `Semester ${s.worst.sem}` : 'no graded semesters'} />
+          <StatTile label="AA / AP share" value={s.topShare === null ? '—' : Math.round(s.topShare * 100) + '%'} sub={`of graded ${scopeLabel.toLowerCase()} credits`} />
+        </div>
+
+        {/* 2. Trend */}
+        <ChartCard title="SPI and CPI by semester"
+          subtitle={`${scopeLabel} scope · axis zoomed in to your range · hover a semester for details`}
+          legend={<Legend items={[{ label: 'SPI', color: 'var(--s1)', line: true }, { label: 'CPI (cumulative)', color: 'var(--s2)', line: true }]} />}
+          table={<DataTable head={['Semester', 'SPI', 'SPI credits', `CPI thru`]}
+            rows={s.trend.map(r => [`Sem ${r.sem}`, f2(r.spi), fcr(r.spiCr), f2(r.cpi)])} />}>
+          <TrendChart trend={s.trend} />
+        </ChartCard>
+
+        <div className="grid lg:grid-cols-2 gap-6">
+          {/* 3. Credits per semester */}
+          <ChartCard title="Credits per semester"
+            subtitle="Everything you took, by category (incl. in-progress and retaken attempts)"
+            legend={<Legend items={STAT_GROUPS.map(g => ({ label: g.label, color: g.color }))} />}
+            table={<DataTable head={['Semester', ...STAT_GROUPS.map(g => g.label), 'Total']}
+              rows={s.creditsBySem.map(r => [`Sem ${r.sem}`, ...STAT_GROUPS.map(g => r[g.key] || '—'), r.total])} />}>
+            <BarChart rows={s.creditsBySem} keys={STAT_GROUPS}
+              xLabel={(r) => `S${r.sem}`} ariaLabel="Stacked bar chart of credits per semester by category"
+              tipLines={(r) => [`Semester ${r.sem} · ${fcr(r.total)}`, ...STAT_GROUPS.filter(g => r[g.key]).map(g => `${g.label}: ${fcr(r[g.key])}`)]} />
+          </ChartCard>
+
+          {/* 4. Grade distribution */}
+          <ChartCard title="Grade distribution"
+            subtitle={`Credits earned at each grade · ${scopeLabel} scope`}
+            table={<DataTable head={['Grade', 'Credits', 'Courses']}
+              rows={s.gradeDist.map(r => [r.grade, r.credits, r.count])} />}>
+            <BarChart rows={s.gradeDist} keys={[{ key: 'credits', color: 'var(--s1)' }]}
+              xLabel={(r) => r.grade} ariaLabel="Bar chart of credits per grade"
+              tipLines={(r) => [`${r.grade}`, `${fcr(r.credits)} · ${r.count} course${r.count === 1 ? '' : 's'}`]} />
+          </ChartCard>
+
+          {/* 5. GPA by category */}
+          <ChartCard title="Average by category" subtitle={`Credit-weighted grade points · ${scopeLabel} scope`}>
+            <DotRows rows={s.byTag} />
+          </ChartCard>
+
+          {/* 6. GPA by subject prefix */}
+          <ChartCard title="Average by subject" subtitle="Grouped by course-code prefix (EE, CS, MA…), largest first">
+            <DotRows rows={s.byPrefix} />
+          </ChartCard>
+        </div>
+
+        <div className="grid lg:grid-cols-2 gap-6">
+          {/* 7. CPI drags */}
+          <ChartCard title="What's holding your CPI back"
+            subtitle={`How much your ${scopeLabel} CPI would rise if each course had been AA`}>
+            {s.drags.length === 0 ? (
+              <p className="text-sm text-mute py-6 text-center">Nothing — every graded course in this view is AA/AP.</p>
+            ) : (
+              <div className="space-y-2">
+                {s.drags.map(({ course, gain }) => (
+                  <div key={course.id} className="grid grid-cols-[minmax(0,10rem)_1fr_4rem] gap-3 items-center">
+                    <span className="text-xs truncate" title={course.name}>
+                      <span className="font-mono text-ink">{course.code}</span>
+                      <span className="text-mute"> · {course.grade} · {course.credits} cr · S{course.sem}</span>
+                    </span>
+                    <div className="h-2 rounded-r bg-cream">
+                      <div className="h-full rounded-r" style={{ width: (gain / s.drags[0].gain * 100) + '%', background: 'var(--s1)' }}></div>
+                    </div>
+                    <span className="text-xs tabular text-right text-ink font-medium">+{gain.toFixed(3)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </ChartCard>
+
+          {/* 8. Consistency */}
+          <ChartCard title="Consistency" subtitle={`Based on your ${scopeLabel} SPI each semester`}>
+            <p className="text-sm text-ink leading-relaxed">{consistencyText}</p>
+            {c && (
+              <div className="grid grid-cols-3 gap-3 mt-4">
+                <div><p className="text-[10px] uppercase tracking-wider text-mute">Average SPI</p><p className="font-serif text-2xl text-ink">{f2(c.mean)}</p></div>
+                <div><p className="text-[10px] uppercase tracking-wider text-mute">Variation (±)</p><p className="font-serif text-2xl text-ink">{c.sd.toFixed(2)}</p></div>
+                <div><p className="text-[10px] uppercase tracking-wider text-mute">Trend / sem</p><p className="font-serif text-2xl text-ink">{c.slope >= 0 ? '+' : ''}{c.slope.toFixed(2)}</p></div>
+              </div>
+            )}
+          </ChartCard>
+        </div>
+
+        {/* 9. Target calculator */}
+        <ChartCard title="Target CPI calculator" subtitle={`What average you need in the remaining credits · ${scopeLabel} scope`}>
+          <TargetCalculator key={scope} overall={s.overall} remainingCalc={remaining} scopeLabel={scopeLabel} />
+        </ChartCard>
+      </div>
+    );
+  }
+
+  // ============================================================
+  // APP ROOT
+  // ============================================================
+  function App() {
+    const initialLoad = useRef(loadState()).current;
+
+    const [mode, setMode]       = useState(initialLoad ? 'main' : 'setup');
+    const [profile, setProfile] = useState(initialLoad?.profile || DEFAULT_PROFILE);
+    const [courses, setCourses] = useState(initialLoad?.courses || []);
+    const [scenario, setScenario] = useState(loadScenario);
+    const [modal, setModal]     = useState(null);
+    const [toast, setToast]     = useState(null);
+    const [editingProfile, setEditingProfile] = useState(false);
+
+    // Persist on change
+    useEffect(() => { saveState(profile, courses); }, [profile, courses]);
+    useEffect(() => {
+      try { localStorage.setItem(SCENARIO_KEY, JSON.stringify(scenario)); } catch (e) { /* ignore */ }
+    }, [scenario]);
+
+    // Drop scenario entries for courses that no longer exist (deleted / re-imported)
+    useEffect(() => {
+      const ids = new Set(courses.map(c => c.id));
+      const ungraded = new Set(courses.filter(c => c.grade === 'Ungraded').map(c => c.id));
+      setScenario(s => {
+        const retags = Object.fromEntries(Object.entries(s.retags).filter(([id]) => ids.has(id)));
+        const expected = Object.fromEntries(Object.entries(s.expected).filter(([id]) => ungraded.has(id)));
+        const changed = Object.keys(retags).length !== Object.keys(s.retags).length ||
+                        Object.keys(expected).length !== Object.keys(s.expected).length;
+        return changed ? { ...s, retags, expected } : s;
+      });
+    }, [courses]);
+
+    // Auto-dismiss toast (per-toast duration; countdown pauses while hovered)
+    const [toastPaused, setToastPaused] = useState(false);
+    const toastRemaining = useRef(0);
+    useEffect(() => {
+      toastRemaining.current = toast ? (toast.duration || 2800) : 0;
+      if (!toast) setToastPaused(false); // toast unmounted, so mouseleave won't fire
+    }, [toast]);
+    useEffect(() => {
+      if (!toast || toastPaused) return;
+      const start = Date.now();
+      const t = setTimeout(() => setToast(null), toastRemaining.current);
+      return () => {
+        clearTimeout(t);
+        toastRemaining.current -= Date.now() - start;
+      };
+    }, [toast, toastPaused]);
+
+    // Ctrl/Cmd+Z triggers the toast's action (Undo) while it is showing,
+    // but not while typing in a field (keeps native text undo working)
+    useEffect(() => {
+      if (!toast || !toast.action) return;
+      const onKey = (e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+        const t = e.target;
+        const tag = t && t.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+        e.preventDefault();
+        toast.action.onClick();
+      };
+      window.addEventListener('keydown', onKey);
+      return () => window.removeEventListener('keydown', onKey);
+    }, [toast]);
+
+    // ---- course CRUD
+    const addCourse = (c) => setCourses(prev => [...prev, { ...c, id: newId() }]);
+    const updateCourse = (id, patch) =>
+      setCourses(prev => prev.map(c => c.id === id ? { ...c, ...patch } : c));
+
+    // Delete immediately; keep the last deleted course so it can be undone
+    const lastDeleted = useRef(null);
+    const undoDelete = () => {
+      const d = lastDeleted.current;
+      if (!d) return;
+      lastDeleted.current = null;
+      setCourses(prev => prev.some(x => x.id === d.course.id)
+        ? prev
+        : [...prev.slice(0, d.index), d.course, ...prev.slice(d.index)]);
+      setToast({ type: 'success', message: `Restored ${d.course.code}.` });
+    };
+    const deleteCourse = (id) => {
+      const index = courses.findIndex(x => x.id === id);
+      if (index === -1) return;
+      const c = courses[index];
+      lastDeleted.current = { course: c, index };
+      setCourses(prev => prev.filter(x => x.id !== id));
+      setToast({
+        type: 'info',
+        message: `Deleted ${c.code}${c.name ? ' — ' + c.name : ''}`,
+        duration: 6000,
+        action: { label: 'Undo', onClick: undoDelete },
+      });
+    };
+
+    // ---- playground (what-if) ops
+    const enterPlayground = () => {
+      if (courses.length === 0) {
+        setToast({ type: 'error', message: 'Add some courses before opening Playground.' });
+        return;
+      }
+      setMode('playground');
+    };
+    const applyRetags = () => {
+      const staged = courses.filter(c => scenario.retags[c.id] && scenario.retags[c.id] !== c.tag);
+      if (staged.length === 0) return;
+      setCourses(prev => prev.map(c => scenario.retags[c.id] ? { ...c, tag: scenario.retags[c.id] } : c));
+      setScenario(s => ({ ...s, retags: {} }));
+      setToast({ type: 'success', message: `Applied ${staged.length} retag${staged.length === 1 ? '' : 's'} to your transcript.` });
+    };
+    const resetScenario = () => {
+      setModal({
+        title: 'Reset this scenario?',
+        message: 'Clears staged retags, expected grades and planned courses. Your transcript is not affected.',
+        confirmLabel: 'Reset',
+        danger: true,
+        onConfirm: () => {
+          setScenario(EMPTY_SCENARIO);
+          setModal(null);
+          setToast({ type: 'info', message: 'Scenario reset.' });
+        }
+      });
+    };
+
+    // ---- import / export / clear
+    const exportData = () => {
+      try {
+        const payload = { version: 1, profile, courses, exportedAt: new Date().toISOString() };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'my_degree_plan.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setToast({ type: 'success', message: 'Exported my_degree_plan.json' });
+      } catch (e) {
+        setToast({ type: 'error', message: 'Export failed.' });
+      }
+    };
+
+    const importData = (file) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (!parsed || typeof parsed !== 'object' || !parsed.profile || !Array.isArray(parsed.courses)) {
+            throw new Error('Invalid file format');
+          }
+          // Light shape check
+          for (const k of Object.keys(DEFAULT_PROFILE)) {
+            if (!parsed.profile[k] || typeof parsed.profile[k].min !== 'number' || typeof parsed.profile[k].max !== 'number') {
+              throw new Error(`Profile is missing or malformed: ${k}`);
+            }
+          }
+          setModal({
+            title: 'Replace all current data?',
+            message: `Loading this file will overwrite your current profile and ${courses.length} course record(s) with ${parsed.courses.length} from the file.`,
+            confirmLabel: 'Replace',
+            danger: true,
+            onConfirm: () => {
+              // Ensure each course has an id
+              const withIds = parsed.courses.map(c => ({ ...c, id: c.id || newId() }));
+              setProfile(parsed.profile);
+              setCourses(withIds);
+              setMode('main');
+              setScenario(EMPTY_SCENARIO);
+              setEditingProfile(false);
+              setModal(null);
+              setToast({ type: 'success', message: 'Data imported.' });
+            }
+          });
+        } catch (err) {
+          setToast({ type: 'error', message: 'Import failed: ' + err.message });
+        }
+      };
+      reader.onerror = () => setToast({ type: 'error', message: 'Could not read file.' });
+      reader.readAsText(file);
+    };
+
+    const clearAllData = () => {
+      setModal({
+        title: 'Clear all data?',
+        message: 'This permanently deletes your profile, all course records, and resets the app to first-run state. Consider exporting a backup first. This cannot be undone.',
+        confirmLabel: 'Clear everything',
+        danger: true,
+        onConfirm: () => {
+          try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(SCENARIO_KEY); } catch {}
+          setProfile(DEFAULT_PROFILE);
+          setCourses([]);
+          setScenario(EMPTY_SCENARIO);
+          setMode('setup');
+          setEditingProfile(false);
+          setModal(null);
+          setToast({ type: 'info', message: 'All data cleared.' });
+        }
+      });
+    };
+
+    // ---- header mode switch
+    const handleSetMode = (m) => {
+      // Scenario is persisted, so leaving Playground needs no discard prompt
+      if (m === 'playground') {
+        enterPlayground();
+        return;
+      }
+      setMode(m);
+    };
+
+    const hasData = !!initialLoad || courses.length > 0 || mode !== 'setup';
+
+    // ---- render
+    return (
+      <div className="min-h-screen">
+        <Header
+          mode={editingProfile ? 'setup' : mode}
+          onSetMode={handleSetMode}
+          onSettings={() => setEditingProfile(true)}
+          onExport={exportData}
+          onImport={importData}
+          onClear={clearAllData}
+          hasData={hasData}
+        />
+
+        {(mode === 'setup' || editingProfile) && (
+          <ProfileSetup
+            initial={profile}
+            isFirstTime={mode === 'setup' && !editingProfile}
+            onSave={(p) => {
+              setProfile(p);
+              setEditingProfile(false);
+              if (mode === 'setup') setMode('main');
+              setToast({ type: 'success', message: editingProfile ? 'Requirements updated.' : 'Profile saved. Start logging courses!' });
+            }}
+            onCancel={() => setEditingProfile(false)}
+          />
+        )}
+
+        {!editingProfile && mode === 'main' && (
+          <MainView
+            courses={courses}
+            profile={profile}
+            onAddCourse={addCourse}
+            onUpdateCourse={updateCourse}
+            onDeleteCourse={deleteCourse}
+            onEnterPlayground={enterPlayground}
+          />
+        )}
+
+        {!editingProfile && mode === 'stats' && (
+          <StatisticsView courses={courses} profile={profile} />
+        )}
+
+        {!editingProfile && mode === 'playground' && (
+          <PlaygroundView
+            courses={courses}
+            profile={profile}
+            scenario={scenario}
+            setScenario={setScenario}
+            onApplyRetags={applyRetags}
+            onReset={resetScenario}
+            notify={(message) => setToast({ type: 'error', message })}
+          />
+        )}
+
+        <Modal
+          open={!!modal}
+          title={modal?.title}
+          message={modal?.message}
+          confirmLabel={modal?.confirmLabel}
+          danger={modal?.danger}
+          onConfirm={modal?.onConfirm}
+          onCancel={() => setModal(null)}
+        />
+        <Toast toast={toast}
+          onMouseEnter={() => setToastPaused(true)}
+          onMouseLeave={() => setToastPaused(false)} />
+
+        <footer className="max-w-7xl mx-auto px-6 py-10 text-center text-xs text-mute border-t border-border-warm/60 mt-12">
+          <p>BTech Degree Planner · Prototype · Data stays in your browser.</p>
+        </footer>
+      </div>
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
